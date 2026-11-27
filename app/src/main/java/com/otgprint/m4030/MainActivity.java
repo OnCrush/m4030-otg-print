@@ -1,6 +1,7 @@
 package com.otgprint.m4030;
 
 import android.app.Activity;
+import android.app.Dialog;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.ContentResolver;
@@ -13,6 +14,8 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Matrix;
 import android.graphics.Paint;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.graphics.pdf.PdfRenderer;
 import android.hardware.usb.UsbDevice;
 import android.hardware.usb.UsbManager;
@@ -22,11 +25,13 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.ParcelFileDescriptor;
 import android.text.InputType;
+import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -55,7 +60,7 @@ public class MainActivity extends Activity {
     private TextView printerText, filesText, logText;
     private EditText rangeEdit, copiesEdit;
     private CheckBox duplexBox, photoBox, darkBox;
-    private Button pickBtn, printBtn, cancelBtn, resetBtn, guideBtn;
+    private Button pickBtn, printBtn, cancelBtn, resetBtn, guideBtn, previewBtn;
     private ConnectGuideView guideView;
 
     private final BroadcastReceiver usbReceiver = new BroadcastReceiver() {
@@ -101,14 +106,16 @@ public class MainActivity extends Activity {
         root.addView(title);
 
         printerText = text(root, "프린터: 확인 중…");
-        guideView = new ConnectGuideView(this);
-        root.addView(guideView);
-        guideBtn = button(root, "연결 방법 숨기기", v -> {
+        guideBtn = button(root, "📖 프린터 연결 방법 보기", v -> {
             boolean show = guideView.getVisibility() != View.VISIBLE;
             guideView.setVisibility(show ? View.VISIBLE : View.GONE);
-            guideBtn.setText(show ? "연결 방법 숨기기" : "연결 방법 보기");
+            guideBtn.setText(show ? "▲ 연결 방법 닫기" : "📖 프린터 연결 방법 보기");
             if (show) guideView.invalidate();
         });
+        accent(guideBtn, Color.rgb(255, 152, 0));
+        guideView = new ConnectGuideView(this);
+        guideView.setVisibility(View.GONE);
+        root.addView(guideView);
         pickBtn = button(root, "파일 선택 (PDF / 사진)", v -> pickFiles());
         filesText = text(root, "선택된 파일 없음");
 
@@ -127,7 +134,9 @@ public class MainActivity extends Activity {
         photoBox = check(root, "사진 모드 (전체를 망점 처리, 스캔본·사진 위주 PDF용)");
         darkBox = check(root, "진하게 (문서 모드)");
 
-        printBtn = button(root, "인쇄", v -> startPrint());
+        previewBtn = button(root, "🔍 인쇄 미리보기", v -> showPreview());
+        printBtn = button(root, "🖨 인쇄", v -> startPrint());
+        accent(printBtn, Color.rgb(25, 118, 210));
         cancelBtn = button(root, "인쇄 중지", v -> { cancelled = true; log("중지 요청…"); });
         cancelBtn.setEnabled(false);
         resetBtn = button(root, "프린터 리셋 명령 보내기 (멈춤/반복 인쇄 시)", v -> sendReset());
@@ -165,6 +174,22 @@ public class MainActivity extends Activity {
         return c;
     }
 
+    /** 눈에 띄는 색 버튼 */
+    private void accent(Button b, int color) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(color);
+        bg.setCornerRadius(dp(10));
+        b.setBackground(bg);
+        b.setTextColor(Color.WHITE);
+        b.setTextSize(17);
+        b.setTypeface(Typeface.DEFAULT_BOLD);
+        b.setPadding(dp(12), dp(14), dp(12), dp(14));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.setMargins(0, dp(8), 0, dp(8));
+        b.setLayoutParams(lp);
+    }
+
     private int dp(int v) { return (int) (v * getResources().getDisplayMetrics().density); }
 
     private void log(String s) {
@@ -176,6 +201,7 @@ public class MainActivity extends Activity {
             printBtn.setEnabled(!busy);
             pickBtn.setEnabled(!busy);
             resetBtn.setEnabled(!busy);
+            previewBtn.setEnabled(!busy);
             cancelBtn.setEnabled(busy);
             if (busy) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
             else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -356,6 +382,109 @@ public class MainActivity extends Activity {
                 setBusy(false);
             }
         }).start();
+    }
+
+    // ---------------- 미리보기 ----------------
+
+    private void showPreview() {
+        if (printing) return;
+        if (pages.isEmpty()) { log("먼저 파일을 선택해 주세요"); return; }
+        final List<Integer> sel;
+        try {
+            sel = parseRange(rangeEdit.getText().toString(), pages.size());
+        } catch (NumberFormatException e) {
+            log("페이지 범위 형식이 잘못되었습니다");
+            return;
+        }
+        if (sel.isEmpty()) { log("미리볼 페이지가 없습니다"); return; }
+        final boolean photo = photoBox.isChecked();
+        final int threshold = darkBox.isChecked() ? 215 : 175;
+
+        final Dialog dlg = new Dialog(this, android.R.style.Theme_Material_Light_NoActionBar);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackgroundColor(Color.rgb(90, 94, 100));
+        box.setPadding(dp(12), dp(12), dp(12), dp(12));
+
+        final TextView label = new TextView(this);
+        label.setTextColor(Color.WHITE);
+        label.setTextSize(16);
+        label.setGravity(Gravity.CENTER);
+        box.addView(label);
+
+        final ImageView img = new ImageView(this);
+        img.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        img.setAdjustViewBounds(true);
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f);
+        ilp.setMargins(0, dp(8), 0, dp(8));
+        box.addView(img, ilp);
+
+        TextView note = new TextView(this);
+        note.setText("실제 인쇄되는 흑백 점 그대로 보여줍니다 (A4, 300dpi)");
+        note.setTextColor(Color.rgb(220, 220, 220));
+        note.setTextSize(12);
+        note.setGravity(Gravity.CENTER);
+        box.addView(note);
+
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        final Button prev = new Button(this), next = new Button(this), close = new Button(this);
+        prev.setText("◀ 이전"); next.setText("다음 ▶"); close.setText("닫기");
+        for (Button b : new Button[]{prev, next, close}) {
+            b.setAllCaps(false);
+            bar.addView(b, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        }
+        box.addView(bar);
+        dlg.setContentView(box);
+
+        final int[] cur = {0};
+        final Bitmap[] shown = {null};
+        final boolean[] loading = {false};
+        final Runnable[] load = new Runnable[1];
+        load[0] = () -> {
+            if (loading[0]) return;
+            loading[0] = true;
+            final int k = cur[0];
+            label.setText("페이지 " + (sel.get(k) + 1) + " (" + (k + 1) + " / " + sel.size() + ") 불러오는 중…");
+            prev.setEnabled(false); next.setEnabled(false);
+            new Thread(() -> {
+                Bitmap small = null; String err = null;
+                try {
+                    Bitmap full = Bitmap.createBitmap(PclWriter.PAGE_W, PclWriter.PAGE_H, Bitmap.Config.ARGB_8888);
+                    render(pages.get(sel.get(k)), full);
+                    PclWriter.binarizeInPlace(full, photo, threshold);
+                    small = Bitmap.createScaledBitmap(full, PclWriter.PAGE_W / 2, PclWriter.PAGE_H / 2, true);
+                    full.recycle();
+                } catch (Exception e) {
+                    err = e.getMessage();
+                } catch (OutOfMemoryError e) {
+                    err = "메모리 부족";
+                }
+                final Bitmap fs = small; final String fe = err;
+                runOnUiThread(() -> {
+                    loading[0] = false;
+                    if (!dlg.isShowing()) { if (fs != null) fs.recycle(); return; }
+                    if (fs != null) {
+                        img.setImageBitmap(fs);
+                        if (shown[0] != null) shown[0].recycle();
+                        shown[0] = fs;
+                    }
+                    label.setText(fe != null ? "미리보기 실패: " + fe
+                            : "페이지 " + (sel.get(k) + 1) + " (" + (k + 1) + " / " + sel.size() + ")");
+                    prev.setEnabled(cur[0] > 0);
+                    next.setEnabled(cur[0] < sel.size() - 1);
+                });
+            }).start();
+        };
+        prev.setOnClickListener(v -> { if (cur[0] > 0) { cur[0]--; load[0].run(); } });
+        next.setOnClickListener(v -> { if (cur[0] < sel.size() - 1) { cur[0]++; load[0].run(); } });
+        close.setOnClickListener(v -> dlg.dismiss());
+        dlg.setOnDismissListener(d -> {
+            img.setImageDrawable(null);
+            if (shown[0] != null) { shown[0].recycle(); shown[0] = null; }
+        });
+        dlg.show();
+        load[0].run();
     }
 
     private void sendReset() {

@@ -98,7 +98,7 @@ public class PclWriter {
         byte[] row = new byte[rowBytes];
         byte[] packed = new byte[rowBytes + rowBytes / 128 + 4];
         int[] px = new int[w];
-        int[] err = new int[w + 2], nextErr = new int[w + 2];
+        Mono mono = new Mono(w, dither, threshold);
 
         esc("*p0x" + TOP_OFFSET + "Y");
         esc("*r" + w + "S");
@@ -109,39 +109,7 @@ public class PclWriter {
         for (int y = 0; y < h; y++) {
             if ((y & 63) == 0 && cancel != null && cancel.isCancelled()) break;
             bmp.getPixels(px, 0, w, 0, y, w, 1);
-            java.util.Arrays.fill(row, (byte) 0);
-            if (dither) {
-                java.util.Arrays.fill(nextErr, 0);
-                for (int x = 0; x < w; x++) {
-                    int g = gray(px[x]) + err[x + 1] / 16;
-                    int out = g < 128 ? 0 : 255;
-                    if (out == 0) row[x >> 3] |= (byte) (0x80 >> (x & 7));
-                    int e = g - out;
-                    err[x + 2] += e * 7;
-                    nextErr[x] += e * 3;
-                    nextErr[x + 1] += e * 5;
-                    nextErr[x + 2] += e;
-                }
-                int[] t = err; err = nextErr; nextErr = t;
-            } else {
-                // 자동 모드: 진한 글자/흰 배경은 그대로, 중간 톤(그림)만 망점 처리
-                int lo = threshold - 105, hi = 228;
-                java.util.Arrays.fill(nextErr, 0);
-                for (int x = 0; x < w; x++) {
-                    int g0 = gray(px[x]);
-                    if (g0 <= lo) { row[x >> 3] |= (byte) (0x80 >> (x & 7)); continue; }
-                    if (g0 >= hi) continue;
-                    int g = g0 + err[x + 1] / 16;
-                    int out = g < 128 ? 0 : 255;
-                    if (out == 0) row[x >> 3] |= (byte) (0x80 >> (x & 7));
-                    int e = g - out;
-                    err[x + 2] += e * 7;
-                    nextErr[x] += e * 3;
-                    nextErr[x + 1] += e * 5;
-                    nextErr[x + 2] += e;
-                }
-                int[] t = err; err = nextErr; nextErr = t;
-            }
+            mono.row(px, row);
             int len = rowBytes;
             while (len > 0 && row[len - 1] == 0) len--;   // 오른쪽 흰 부분 생략
             int n = len == 0 ? 0 : packBits(row, len, packed);
@@ -151,6 +119,56 @@ public class PclWriter {
         esc("*rB");
         str("\f");
         flush();
+    }
+
+    /** 미리보기용: 비트맵을 실제 인쇄될 흑백 점으로 바꾼다 */
+    public static void binarizeInPlace(Bitmap b, boolean dither, int threshold) {
+        int w = b.getWidth(), h = b.getHeight();
+        int[] px = new int[w];
+        byte[] row = new byte[(w + 7) / 8];
+        Mono m = new Mono(w, dither, threshold);
+        for (int y = 0; y < h; y++) {
+            b.getPixels(px, 0, w, 0, y, w, 1);
+            m.row(px, row);
+            for (int x = 0; x < w; x++)
+                px[x] = (row[x >> 3] & (0x80 >> (x & 7))) != 0 ? 0xFF000000 : 0xFFFFFFFF;
+            b.setPixels(px, 0, w, 0, y, w, 1);
+        }
+    }
+
+    /** 한 줄씩 회색 → 흑백 비트 변환 (오차확산 상태 유지) */
+    static final class Mono {
+        private final int w, lo;
+        private final boolean dither;
+        private int[] err, nextErr;
+
+        Mono(int w, boolean dither, int threshold) {
+            this.w = w; this.dither = dither;
+            this.lo = dither ? -1 : threshold - 105;
+            err = new int[w + 2]; nextErr = new int[w + 2];
+        }
+
+        /** px 한 줄을 row 비트(1=검정)로 채운다 */
+        void row(int[] px, byte[] row) {
+            java.util.Arrays.fill(row, (byte) 0);
+            java.util.Arrays.fill(nextErr, 0);
+            // 사진 모드: 전체 오차확산 / 자동 모드: 진한 글자·흰 배경은 그대로, 중간 톤만 망점
+            int hi = dither ? 256 : 228;
+            for (int x = 0; x < w; x++) {
+                int g0 = gray(px[x]);
+                if (g0 <= lo) { row[x >> 3] |= (byte) (0x80 >> (x & 7)); continue; }
+                if (g0 >= hi) continue;
+                int g = g0 + err[x + 1] / 16;
+                int out = g < 128 ? 0 : 255;
+                if (out == 0) row[x >> 3] |= (byte) (0x80 >> (x & 7));
+                int e = g - out;
+                err[x + 2] += e * 7;
+                nextErr[x] += e * 3;
+                nextErr[x + 1] += e * 5;
+                nextErr[x + 2] += e;
+            }
+            int[] t = err; err = nextErr; nextErr = t;
+        }
     }
 
     private static int gray(int c) {
