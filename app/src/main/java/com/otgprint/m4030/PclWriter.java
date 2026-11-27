@@ -124,9 +124,23 @@ public class PclWriter {
                 }
                 int[] t = err; err = nextErr; nextErr = t;
             } else {
+                // 자동 모드: 진한 글자/흰 배경은 그대로, 중간 톤(그림)만 망점 처리
+                int lo = threshold - 105, hi = 228;
+                java.util.Arrays.fill(nextErr, 0);
                 for (int x = 0; x < w; x++) {
-                    if (gray(px[x]) < threshold) row[x >> 3] |= (byte) (0x80 >> (x & 7));
+                    int g0 = gray(px[x]);
+                    if (g0 <= lo) { row[x >> 3] |= (byte) (0x80 >> (x & 7)); continue; }
+                    if (g0 >= hi) continue;
+                    int g = g0 + err[x + 1] / 16;
+                    int out = g < 128 ? 0 : 255;
+                    if (out == 0) row[x >> 3] |= (byte) (0x80 >> (x & 7));
+                    int e = g - out;
+                    err[x + 2] += e * 7;
+                    nextErr[x] += e * 3;
+                    nextErr[x + 1] += e * 5;
+                    nextErr[x + 2] += e;
                 }
+                int[] t = err; err = nextErr; nextErr = t;
             }
             int len = rowBytes;
             while (len > 0 && row[len - 1] == 0) len--;   // 오른쪽 흰 부분 생략

@@ -5,29 +5,34 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
-import android.graphics.PathMeasure;
 import android.graphics.RectF;
 import android.os.SystemClock;
 import android.view.View;
 
-/** 휴대폰 → OTG 젠더 → USB 케이블 → 프린터 연결 과정을 반복 재생하는 애니메이션 */
+/**
+ * 연결 방법 애니메이션 (반복 재생)
+ * 1) 프린터에 달린 USB 케이블 끝에 OTG 젠더를 꽂는다
+ * 2) 젠더를 휴대폰 충전 단자에 꽂는다
+ * 3) USB 권한 허용 후 인쇄
+ */
 public class ConnectGuideView extends View {
-    private static final long STEP_MS = 2600;
+    private static final long STEP_MS = 2800;
+    private static final int STEPS = 3;
     private static final String[][] CAPTIONS = {
-            {"1. OTG 젠더를", "휴대폰 충전 단자에 꽂으세요"},
-            {"2. 프린터 USB 케이블을", "OTG 젠더에 연결하세요"},
-            {"3. 케이블 반대쪽을", "프린터 뒷면 USB 포트에 꽂으세요"},
-            {"4. USB 권한을 허용하고", "파일 선택 후 [인쇄]를 누르세요"},
+            {"1. 프린터에 연결된 USB 케이블 끝에", "OTG 젠더를 꽂으세요"},
+            {"2. 젠더를 끼운 케이블을", "휴대폰 충전 단자에 꽂으세요"},
+            {"3. USB 권한을 허용하고", "파일 선택 후 [인쇄]를 누르세요"},
     };
+
+    // 케이블 끝(플러그) 위치: 1단계 대기 위치 → 휴대폰 단자 위치
+    private static final float REST_X = 36f, REST_GY = 56f;
+    private static final float PHONE_X = 18f, PHONE_GY = 53.5f;
 
     private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path cable = new Path();
-    private final Path seg = new Path();
-    private PathMeasure pm;
     private final long start = SystemClock.uptimeMillis();
-    private float lastW = -1;
 
     public ConnectGuideView(Context c) {
         super(c);
@@ -51,35 +56,34 @@ public class ConnectGuideView extends View {
     protected void onDraw(Canvas cv) {
         float u = getWidth() / 100f;
         if (u <= 0) return;
-        if (u != lastW) buildCable(u);
 
-        long t = (SystemClock.uptimeMillis() - start) % (STEP_MS * 4);
+        long now = SystemClock.uptimeMillis();
+        long t = (now - start) % (STEP_MS * STEPS);
         int step = (int) (t / STEP_MS);
-        float p = Math.min(1f, (t % STEP_MS) / (STEP_MS * 0.75f));
+        float p = Math.min(1f, (t % STEP_MS) / (STEP_MS * 0.7f));
         float e = ease(p);
-        float pulse = (float) (0.5 + 0.5 * Math.sin(SystemClock.uptimeMillis() / 160.0));
+        float pulse = (float) (0.5 + 0.5 * Math.sin(now / 160.0));
 
-        // 배경 카드
+        // 배경
         fill.setColor(Color.rgb(243, 246, 250));
         cv.drawRoundRect(new RectF(0, 0, 100 * u, 94 * u), 4 * u, 4 * u, fill);
 
         // 휴대폰
-        RectF phone = new RectF(8 * u, 8 * u, 28 * u, 60 * u);
+        RectF phone = new RectF(8 * u, 8 * u, 28 * u, 52 * u);
         fill.setColor(Color.WHITE);
         cv.drawRoundRect(phone, 3 * u, 3 * u, fill);
         stroke.setColor(Color.rgb(60, 64, 72));
         stroke.setStrokeWidth(1.2f * u);
         cv.drawRoundRect(phone, 3 * u, 3 * u, stroke);
         fill.setColor(Color.rgb(205, 225, 250));
-        cv.drawRoundRect(new RectF(10.5f * u, 12 * u, 25.5f * u, 54 * u), 1 * u, 1 * u, fill);
+        cv.drawRoundRect(new RectF(10.5f * u, 12 * u, 25.5f * u, 46 * u), 1 * u, 1 * u, fill);
         fill.setColor(Color.rgb(60, 64, 72));
-        cv.drawRect(16 * u, 60 * u, 20 * u, 61.5f * u, fill);
+        cv.drawRect(16 * u, 52 * u, 20 * u, 53.5f * u, fill);   // 충전 단자
 
-        // 프린터
-        RectF printer = new RectF(54 * u, 24 * u, 94 * u, 58 * u);
-        float paperOut = step == 3 ? e * 16 * u : 0;
-        if (paperOut > 0) {   // 나오는 종이
-            RectF paper = new RectF(62 * u, 30 * u - paperOut, 86 * u, 30 * u);
+        // 프린터 (종이 → 본체 순서로 그림)
+        if (step == 2) {
+            float out = e * 14 * u;
+            RectF paper = new RectF(62 * u, 28 * u - out, 86 * u, 28 * u);
             fill.setColor(Color.WHITE);
             cv.drawRect(paper, fill);
             stroke.setStrokeWidth(0.6f * u);
@@ -88,45 +92,51 @@ public class ConnectGuideView extends View {
             for (float ly = paper.top + 3 * u; ly < paper.bottom - 1 * u; ly += 2.5f * u)
                 cv.drawLine(65 * u, ly, 83 * u, ly, stroke);
         }
+        RectF printer = new RectF(54 * u, 22 * u, 94 * u, 56 * u);
         fill.setColor(Color.rgb(222, 226, 232));
         cv.drawRoundRect(printer, 2.5f * u, 2.5f * u, fill);
         stroke.setColor(Color.rgb(60, 64, 72));
         stroke.setStrokeWidth(1.2f * u);
         cv.drawRoundRect(printer, 2.5f * u, 2.5f * u, stroke);
-        cv.drawLine(60 * u, 30 * u, 88 * u, 30 * u, stroke);          // 출력 슬롯
+        cv.drawLine(60 * u, 28 * u, 88 * u, 28 * u, stroke);    // 출력 슬롯
+        fill.setColor(step == 2 && pulse > 0.4f ? Color.rgb(40, 190, 90) : Color.rgb(170, 170, 170));
+        cv.drawCircle(89 * u, 34 * u, 1.6f * u, fill);          // 상태 LED
+
+        // 케이블 끝 + 젠더 위치
+        float x = step == 0 ? REST_X : step == 1 ? lerp(REST_X, PHONE_X, e) : PHONE_X;
+        float gy = step == 0 ? REST_GY : step == 1 ? lerp(REST_GY, PHONE_GY, e) : PHONE_GY;
+        // 1단계: 젠더가 위에서 내려와 케이블 플러그에 꽂힘
+        float genderY = step == 0 ? lerp(REST_GY - 14, REST_GY, e) : gy;
+
+        // 케이블 (프린터에 고정, 끝은 플러그 아래에서 시작)
+        float cy = gy + 10;
+        cable.reset();
+        cable.moveTo(x * u, cy * u);
+        cable.quadTo(x * u, 70 * u, (x + 6) * u, 70 * u);
+        cable.lineTo(60 * u, 70 * u);
+        cable.quadTo(66 * u, 70 * u, 66 * u, 64 * u);
+        cable.lineTo(66 * u, 56 * u);
+        stroke.setColor(Color.rgb(40, 40, 40));
+        stroke.setStrokeWidth(1.6f * u);
+        cv.drawPath(cable, stroke);
         fill.setColor(Color.rgb(60, 64, 72));
-        cv.drawRect(64 * u, 58 * u, 68 * u, 59.5f * u, fill);          // USB 포트
-        fill.setColor(step == 3 && pulse > 0.4f ? Color.rgb(40, 190, 90) : Color.rgb(170, 170, 170));
-        cv.drawCircle(89 * u, 36 * u, 1.6f * u, fill);                  // 상태 LED
+        cv.drawRect(64 * u, 55 * u, 68 * u, 57.5f * u, fill);   // 프린터 쪽 커넥터
 
+        // 케이블 플러그 (USB-A)
+        fill.setColor(Color.rgb(90, 90, 90));
+        cv.drawRect((x - 2) * u, (gy + 7) * u, (x + 2) * u, (gy + 10) * u, fill);
         // OTG 젠더
-        float gy = step == 0 ? lerp(76 * u, 61.5f * u, e) : 61.5f * u;
         fill.setColor(Color.rgb(70, 110, 200));
-        cv.drawRoundRect(new RectF(15 * u, gy, 21 * u, gy + 7 * u), 1 * u, 1 * u, fill);
+        cv.drawRoundRect(new RectF((x - 3) * u, genderY * u, (x + 3) * u, (genderY + 7) * u), 1 * u, 1 * u, fill);
 
-        // 케이블
-        float frac = step == 0 ? 0 : step == 1 ? lerp(0, 0.5f, e) : step == 2 ? lerp(0.5f, 1f, e) : 1f;
-        if (frac > 0) {
-            seg.reset();
-            pm.getSegment(0, pm.getLength() * frac, seg, true);
-            stroke.setColor(Color.rgb(40, 40, 40));
-            stroke.setStrokeWidth(1.6f * u);
-            cv.drawPath(seg, stroke);
-            float[] pos = new float[2], tan = new float[2];
-            pm.getPosTan(pm.getLength() * frac, pos, tan);
-            fill.setColor(Color.rgb(90, 90, 90));
-            cv.drawRect(pos[0] - 1.8f * u, pos[1] - 1.8f * u, pos[0] + 1.8f * u, pos[1] + 1.8f * u, fill);
-        }
-
-        // 다음 동작 위치 강조
+        // 강조 표시
         float hx = -1, hy = 0;
-        if (step == 0) { hx = 18 * u; hy = 61 * u; }
-        else if (step == 1 && p < 0.25f) { hx = 18 * u; hy = 68.5f * u; }
-        else if (step == 2) { hx = 66 * u; hy = 59 * u; }
+        if (step == 0) { hx = REST_X; hy = REST_GY + 7; }
+        else if (step == 1) { hx = PHONE_X; hy = 53; }
         if (hx > 0) {
             stroke.setColor(Color.argb((int) (90 + 120 * pulse), 230, 70, 60));
             stroke.setStrokeWidth(0.8f * u);
-            cv.drawCircle(hx, hy, (4 + 2 * pulse) * u, stroke);
+            cv.drawCircle(hx * u, hy * u, (4 + 2 * pulse) * u, stroke);
         }
 
         // 이름표
@@ -134,8 +144,8 @@ public class ConnectGuideView extends View {
         text.setFakeBoldText(false);
         text.setTextSize(3.4f * u);
         cv.drawText("휴대폰", 18 * u, 5.5f * u, text);
-        cv.drawText("프린터", 74 * u, 50 * u, text);
-        cv.drawText("OTG", 28 * u, 68 * u, text);
+        cv.drawText("프린터", 74 * u, 48 * u, text);
+        cv.drawText("OTG 젠더", (x + 10) * u, (genderY + 4.5f) * u, text);
 
         // 설명
         text.setColor(Color.rgb(30, 34, 40));
@@ -144,23 +154,11 @@ public class ConnectGuideView extends View {
         cv.drawText(CAPTIONS[step][0], 50 * u, 80 * u, text);
         cv.drawText(CAPTIONS[step][1], 50 * u, 86 * u, text);
 
-        // 단계 점
-        for (int i = 0; i < 4; i++) {
+        for (int i = 0; i < STEPS; i++) {
             fill.setColor(i == step ? Color.rgb(70, 110, 200) : Color.rgb(200, 205, 212));
-            cv.drawCircle((44 + i * 4) * u, 90.5f * u, 1 * u, fill);
+            cv.drawCircle((46 + i * 4) * u, 90.5f * u, 1 * u, fill);
         }
 
         if (isShown()) postInvalidateOnAnimation();
-    }
-
-    private void buildCable(float u) {
-        lastW = u;
-        cable.reset();
-        cable.moveTo(18 * u, 68.5f * u);          // 젠더 아래
-        cable.quadTo(18 * u, 72 * u, 24 * u, 72 * u);
-        cable.lineTo(60 * u, 72 * u);
-        cable.quadTo(66 * u, 72 * u, 66 * u, 66 * u);
-        cable.lineTo(66 * u, 61 * u);             // 프린터 USB 포트
-        pm = new PathMeasure(cable, false);
     }
 }

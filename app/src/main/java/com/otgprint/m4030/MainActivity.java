@@ -124,7 +124,7 @@ public class MainActivity extends Activity {
         root.addView(copiesEdit);
 
         duplexBox = check(root, "양면 인쇄 (긴 쪽 넘김)");
-        photoBox = check(root, "사진 모드 (회색 표현, 사진/스캔본용)");
+        photoBox = check(root, "사진 모드 (전체를 망점 처리, 스캔본·사진 위주 PDF용)");
         darkBox = check(root, "진하게 (문서 모드)");
 
         printBtn = button(root, "인쇄", v -> startPrint());

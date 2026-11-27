@@ -31,7 +31,7 @@ android {
     buildTypes {
         release {
             minifyEnabled false
-            signingConfig (ksFile.exists() && ksPw) ? signingConfigs.release : signingConfigs.debug
+            signingConfig = (ksFile.exists() && ksPw) ? signingConfigs.release : signingConfigs.debug
         }
     }
 }
