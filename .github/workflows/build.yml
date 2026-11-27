@@ -1,6 +1,7 @@
 name: Build APK
 on:
   push:
+    branches: [main]
   workflow_dispatch:
 permissions:
   contents: write
@@ -13,11 +14,15 @@ jobs:
         with: { distribution: temurin, java-version: '17' }
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: '8.9' }
+      - name: Restore signing key
+        env: { KEYSTORE_B64: "${{ secrets.KEYSTORE_B64 }}" }
+        run: if [ -n "$KEYSTORE_B64" ]; then echo "$KEYSTORE_B64" | base64 -d > release.jks; fi
       - run: gradle :app:assembleRelease
+        env: { KEYSTORE_PW: "${{ secrets.KEYSTORE_PW }}" }
       - run: cp app/build/outputs/apk/release/app-release.apk OtgPrint.apk
-      - uses: actions/upload-artifact@v4
-        with: { name: OtgPrint-apk, path: OtgPrint.apk }
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
+          name: "v1.${{ github.run_number }}"
+          make_latest: true
           files: OtgPrint.apk

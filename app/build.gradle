@@ -1,5 +1,9 @@
 plugins { id 'com.android.application' }
 
+def runNo = (System.getenv('GITHUB_RUN_NUMBER') ?: '1').toInteger()
+def ksFile = file("${rootDir}/release.jks")
+def ksPw = System.getenv('KEYSTORE_PW')
+
 android {
     namespace 'com.otgprint.m4030'
     compileSdk 34
@@ -7,14 +11,27 @@ android {
         applicationId 'com.otgprint.m4030'
         minSdk 24
         targetSdk 34
-        versionCode 1
-        versionName '1.0'
+        versionCode runNo
+        versionName "1.${runNo}"
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+    signingConfigs {
+        release {
+            if (ksFile.exists() && ksPw) {
+                storeFile ksFile
+                storePassword ksPw
+                keyAlias 'otgprint'
+                keyPassword ksPw
+            }
+        }
+    }
     buildTypes {
-        release { minifyEnabled false; signingConfig signingConfigs.debug }
+        release {
+            minifyEnabled false
+            signingConfig (ksFile.exists() && ksPw) ? signingConfigs.release : signingConfigs.debug
+        }
     }
 }

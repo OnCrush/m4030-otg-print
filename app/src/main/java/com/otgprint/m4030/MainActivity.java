@@ -55,7 +55,8 @@ public class MainActivity extends Activity {
     private TextView printerText, filesText, logText;
     private EditText rangeEdit, copiesEdit;
     private CheckBox duplexBox, photoBox, darkBox;
-    private Button pickBtn, printBtn, cancelBtn, resetBtn;
+    private Button pickBtn, printBtn, cancelBtn, resetBtn, guideBtn;
+    private ConnectGuideView guideView;
 
     private final BroadcastReceiver usbReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
@@ -100,6 +101,14 @@ public class MainActivity extends Activity {
         root.addView(title);
 
         printerText = text(root, "프린터: 확인 중…");
+        guideView = new ConnectGuideView(this);
+        root.addView(guideView);
+        guideBtn = button(root, "연결 방법 숨기기", v -> {
+            boolean show = guideView.getVisibility() != View.VISIBLE;
+            guideView.setVisibility(show ? View.VISIBLE : View.GONE);
+            guideBtn.setText(show ? "연결 방법 숨기기" : "연결 방법 보기");
+            if (show) guideView.invalidate();
+        });
         pickBtn = button(root, "파일 선택 (PDF / 사진)", v -> pickFiles());
         filesText = text(root, "선택된 파일 없음");
 
