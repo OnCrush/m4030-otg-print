@@ -34,6 +34,7 @@ import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.TextView;
 
 import java.io.IOException;
@@ -62,6 +63,8 @@ public class MainActivity extends Activity {
     private CheckBox duplexBox, photoBox, darkBox;
     private Button pickBtn, printBtn, cancelBtn, resetBtn, guideBtn, previewBtn;
     private ConnectGuideView guideView;
+    private SeekBar brightBar;
+    private TextView brightText;
 
     private final BroadcastReceiver usbReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context c, Intent i) {
@@ -132,7 +135,22 @@ public class MainActivity extends Activity {
 
         duplexBox = check(root, "양면 인쇄 (긴 쪽 넘김)");
         photoBox = check(root, "사진 모드 (전체를 망점 처리, 스캔본·사진 위주 PDF용)");
-        darkBox = check(root, "진하게 (문서 모드)");
+        darkBox = check(root, "글자 진하게");
+
+        brightText = text(root, "");
+        brightBar = new SeekBar(this);
+        brightBar.setMax(PclWriter.GAMMAS.length - 1);
+        brightBar.setProgress(prefs().getInt("bright", PclWriter.DEFAULT_LEVEL));
+        brightBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar b, int v, boolean user) {
+                updateBrightText();
+                prefs().edit().putInt("bright", v).apply();
+            }
+            @Override public void onStartTrackingTouch(SeekBar b) { }
+            @Override public void onStopTrackingTouch(SeekBar b) { }
+        });
+        root.addView(brightBar);
+        updateBrightText();
 
         previewBtn = button(root, "🔍 인쇄 미리보기", v -> showPreview());
         printBtn = button(root, "🖨 인쇄", v -> startPrint());
@@ -173,6 +191,18 @@ public class MainActivity extends Activity {
         p.addView(c);
         return c;
     }
+
+    private android.content.SharedPreferences prefs() {
+        return getSharedPreferences("settings", MODE_PRIVATE);
+    }
+
+    private void updateBrightText() {
+        int v = brightBar.getProgress(), d = v - PclWriter.DEFAULT_LEVEL;
+        String desc = d == 0 ? "기본" : d > 0 ? "밝게 +" + d : "어둡게 " + d;
+        brightText.setText("그림·사진 밝기: " + desc + "  (검게 뭉치면 오른쪽으로)");
+    }
+
+    private float gamma() { return PclWriter.GAMMAS[brightBar.getProgress()]; }
 
     /** 눈에 띄는 색 버튼 */
     private void accent(Button b, int color) {
@@ -347,6 +377,7 @@ public class MainActivity extends Activity {
         final boolean duplex = duplexBox.isChecked();
         final boolean photo = photoBox.isChecked();
         final int threshold = darkBox.isChecked() ? 215 : 175;
+        final float gamma = gamma();
 
         printing = true;
         cancelled = false;
@@ -365,7 +396,7 @@ public class MainActivity extends Activity {
                         sent++;
                         log("페이지 " + sent + "/" + total + " 처리 중…");
                         render(pages.get(idx), bmp);
-                        pcl.page(bmp, photo, threshold, () -> cancelled);
+                        pcl.page(bmp, photo, threshold, gamma, () -> cancelled);
                     }
                     // 양면 + 여러 부: 다음 부가 새 용지에서 시작하도록
                     if (duplex && copies > 1 && sel.size() % 2 == 1 && c < copies - 1) pcl.blankPage();
@@ -399,6 +430,7 @@ public class MainActivity extends Activity {
         if (sel.isEmpty()) { log("미리볼 페이지가 없습니다"); return; }
         final boolean photo = photoBox.isChecked();
         final int threshold = darkBox.isChecked() ? 215 : 175;
+        final float gamma = gamma();
 
         final Dialog dlg = new Dialog(this, android.R.style.Theme_Material_Light_NoActionBar);
         LinearLayout box = new LinearLayout(this);
@@ -420,7 +452,7 @@ public class MainActivity extends Activity {
         box.addView(img, ilp);
 
         TextView note = new TextView(this);
-        note.setText("실제 인쇄되는 흑백 점 그대로 보여줍니다 (A4, 300dpi)");
+        note.setText("실제 인쇄되는 흑백 점 그대로 보여줍니다. 실제 출력은 화면보다 조금 더 진하게 나옵니다.");
         note.setTextColor(Color.rgb(220, 220, 220));
         note.setTextSize(12);
         note.setGravity(Gravity.CENTER);
@@ -452,7 +484,7 @@ public class MainActivity extends Activity {
                 try {
                     Bitmap full = Bitmap.createBitmap(PclWriter.PAGE_W, PclWriter.PAGE_H, Bitmap.Config.ARGB_8888);
                     render(pages.get(sel.get(k)), full);
-                    PclWriter.binarizeInPlace(full, photo, threshold);
+                    PclWriter.binarizeInPlace(full, photo, threshold, gamma);
                     small = Bitmap.createScaledBitmap(full, PclWriter.PAGE_W / 2, PclWriter.PAGE_H / 2, true);
                     full.recycle();
                 } catch (Exception e) {

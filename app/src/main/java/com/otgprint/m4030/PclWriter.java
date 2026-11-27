@@ -92,13 +92,13 @@ public class PclWriter {
      * @param dither true 면 사진용 오차확산, false 면 문서용 임계값
      * @param threshold 0~255, 이보다 어두우면 검정 (문서 모드)
      */
-    public void page(Bitmap bmp, boolean dither, int threshold, Cancel cancel) throws IOException {
+    public void page(Bitmap bmp, boolean dither, int threshold, float gamma, Cancel cancel) throws IOException {
         int w = bmp.getWidth(), h = bmp.getHeight();
         int rowBytes = (w + 7) / 8;
         byte[] row = new byte[rowBytes];
         byte[] packed = new byte[rowBytes + rowBytes / 128 + 4];
         int[] px = new int[w];
-        Mono mono = new Mono(w, dither, threshold);
+        Mono mono = new Mono(w, dither, threshold, gamma);
 
         esc("*p0x" + TOP_OFFSET + "Y");
         esc("*r" + w + "S");
@@ -121,12 +121,16 @@ public class PclWriter {
         flush();
     }
 
+    /** 밝기 단계(0=가장 어둡게 ~ 8=가장 밝게) → 감마 값 */
+    public static final float[] GAMMAS = {1.3f, 1.15f, 1.0f, 0.85f, 0.72f, 0.62f, 0.53f, 0.45f, 0.38f};
+    public static final int DEFAULT_LEVEL = 4;
+
     /** 미리보기용: 비트맵을 실제 인쇄될 흑백 점으로 바꾼다 */
-    public static void binarizeInPlace(Bitmap b, boolean dither, int threshold) {
+    public static void binarizeInPlace(Bitmap b, boolean dither, int threshold, float gamma) {
         int w = b.getWidth(), h = b.getHeight();
         int[] px = new int[w];
         byte[] row = new byte[(w + 7) / 8];
-        Mono m = new Mono(w, dither, threshold);
+        Mono m = new Mono(w, dither, threshold, gamma);
         for (int y = 0; y < h; y++) {
             b.getPixels(px, 0, w, 0, y, w, 1);
             m.row(px, row);
@@ -141,9 +145,12 @@ public class PclWriter {
         private final int w, lo;
         private final boolean dither;
         private int[] err, nextErr;
+        /** 중간 톤 밝기 보정표 (레이저 점 번짐 보정) */
+        private final int[] lut = new int[256];
 
-        Mono(int w, boolean dither, int threshold) {
+        Mono(int w, boolean dither, int threshold, float gamma) {
             this.w = w; this.dither = dither;
+            for (int i = 0; i < 256; i++) lut[i] = Math.round(255f * (float) Math.pow(i / 255f, gamma));
             this.lo = dither ? -1 : threshold - 105;
             err = new int[w + 2]; nextErr = new int[w + 2];
         }
@@ -158,7 +165,7 @@ public class PclWriter {
                 int g0 = gray(px[x]);
                 if (g0 <= lo) { row[x >> 3] |= (byte) (0x80 >> (x & 7)); continue; }
                 if (g0 >= hi) continue;
-                int g = g0 + err[x + 1] / 16;
+                int g = lut[g0] + err[x + 1] / 16;
                 int out = g < 128 ? 0 : 255;
                 if (out == 0) row[x >> 3] |= (byte) (0x80 >> (x & 7));
                 int e = g - out;
