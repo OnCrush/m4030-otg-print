@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- USB 프린터 클래스 -->
+    <usb-device class="7" />
+    <!-- 삼성전자 USB 장치 -->
+    <usb-device vendor-id="1256" />
+</resources>

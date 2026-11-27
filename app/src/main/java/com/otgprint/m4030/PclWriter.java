@@ -1,0 +1,171 @@
+package com.otgprint.m4030;
+
+import android.graphics.Bitmap;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+
+/**
+ * 비트맵을 PCL5 흑백 래스터로 변환해 프린터로 보낸다.
+ * 작업 시작/끝에 PJL UEL 을 넣어 프린터가 작업 종료를 확실히 인식하게 한다
+ * (첫 페이지 무한 반복 인쇄를 막는 핵심).
+ */
+public class PclWriter {
+    public static final int DPI = 300;
+    /** A4 인쇄 가능 영역 (300dpi) */
+    public static final int PAGE_W = 2338;
+    public static final int PAGE_H = 3408;
+    private static final int TOP_OFFSET = 50;
+    private static final byte ESC = 0x1B;
+
+    public interface Cancel { boolean isCancelled(); }
+
+    private final UsbPrinter usb;
+    private final byte[] buf = new byte[32768];
+    private int bufLen = 0;
+
+    public PclWriter(UsbPrinter usb) { this.usb = usb; }
+
+    private void raw(byte[] b, int off, int len) throws IOException {
+        if (len > buf.length - bufLen) flush();
+        if (len > buf.length) { usb.write(b, off, len); return; }
+        System.arraycopy(b, off, buf, bufLen, len);
+        bufLen += len;
+    }
+
+    private void str(String s) throws IOException {
+        byte[] b = s.getBytes(StandardCharsets.US_ASCII);
+        raw(b, 0, b.length);
+    }
+
+    private void esc(String s) throws IOException {
+        raw(new byte[]{ESC}, 0, 1);
+        str(s);
+    }
+
+    public void flush() throws IOException {
+        if (bufLen > 0) { usb.write(buf, 0, bufLen); bufLen = 0; }
+    }
+
+    public void beginJob(boolean duplex) throws IOException {
+        esc("%-12345X");
+        str("@PJL\r\n");
+        str("@PJL JOB NAME=\"OTGPrint\"\r\n");
+        str("@PJL SET COPIES=1\r\n");
+        str("@PJL SET RESOLUTION=" + DPI + "\r\n");
+        str("@PJL SET DUPLEX=" + (duplex ? "ON" : "OFF") + "\r\n");
+        if (duplex) str("@PJL SET BINDING=LONGEDGE\r\n");
+        str("@PJL ENTER LANGUAGE=PCL\r\n");
+        esc("E");                 // 리셋
+        esc("&l26A");             // A4
+        esc("&l0O");              // 세로
+        esc("&l1X");              // 1부 (부수는 앱에서 반복 전송)
+        esc("&l" + (duplex ? 1 : 0) + "S"); // 양면(긴쪽) / 단면
+        esc("&l0E");              // 위 여백 0
+        esc("&u" + DPI + "D");    // 단위 1/300 인치
+        esc("*t" + DPI + "R");    // 래스터 해상도
+    }
+
+    public void endJob() throws IOException {
+        esc("E");
+        esc("%-12345X");
+        str("@PJL EOJ NAME=\"OTGPrint\"\r\n");
+        esc("%-12345X");
+        flush();
+    }
+
+    /** 작업 도중 취소/멈춤 상태를 정리할 때 단독으로 보내는 리셋 명령 */
+    public void sendReset() throws IOException {
+        esc("%-12345X");
+        esc("E");
+        esc("%-12345X");
+        flush();
+    }
+
+    /** 빈 페이지 (양면 + 여러 부 인쇄 시 홀수 페이지 보정) */
+    public void blankPage() throws IOException {
+        str("\f");
+    }
+
+    /**
+     * @param bmp PAGE_W x PAGE_H ARGB 비트맵 (흰 배경)
+     * @param dither true 면 사진용 오차확산, false 면 문서용 임계값
+     * @param threshold 0~255, 이보다 어두우면 검정 (문서 모드)
+     */
+    public void page(Bitmap bmp, boolean dither, int threshold, Cancel cancel) throws IOException {
+        int w = bmp.getWidth(), h = bmp.getHeight();
+        int rowBytes = (w + 7) / 8;
+        byte[] row = new byte[rowBytes];
+        byte[] packed = new byte[rowBytes + rowBytes / 128 + 4];
+        int[] px = new int[w];
+        int[] err = new int[w + 2], nextErr = new int[w + 2];
+
+        esc("*p0x" + TOP_OFFSET + "Y");
+        esc("*r" + w + "S");
+        esc("*r" + h + "T");
+        esc("*b2M");              // TIFF PackBits 압축
+        esc("*r1A");              // 현재 위치에서 래스터 시작
+
+        for (int y = 0; y < h; y++) {
+            if ((y & 63) == 0 && cancel != null && cancel.isCancelled()) break;
+            bmp.getPixels(px, 0, w, 0, y, w, 1);
+            java.util.Arrays.fill(row, (byte) 0);
+            if (dither) {
+                java.util.Arrays.fill(nextErr, 0);
+                for (int x = 0; x < w; x++) {
+                    int g = gray(px[x]) + err[x + 1] / 16;
+                    int out = g < 128 ? 0 : 255;
+                    if (out == 0) row[x >> 3] |= (byte) (0x80 >> (x & 7));
+                    int e = g - out;
+                    err[x + 2] += e * 7;
+                    nextErr[x] += e * 3;
+                    nextErr[x + 1] += e * 5;
+                    nextErr[x + 2] += e;
+                }
+                int[] t = err; err = nextErr; nextErr = t;
+            } else {
+                for (int x = 0; x < w; x++) {
+                    if (gray(px[x]) < threshold) row[x >> 3] |= (byte) (0x80 >> (x & 7));
+                }
+            }
+            int len = rowBytes;
+            while (len > 0 && row[len - 1] == 0) len--;   // 오른쪽 흰 부분 생략
+            int n = len == 0 ? 0 : packBits(row, len, packed);
+            esc("*b" + n + "W");
+            if (n > 0) raw(packed, 0, n);
+        }
+        esc("*rB");
+        str("\f");
+        flush();
+    }
+
+    private static int gray(int c) {
+        int a = (c >>> 24) & 0xFF;
+        int r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
+        int v = (r * 299 + g * 587 + b * 114) / 1000;
+        return (v * a + 255 * (255 - a)) / 255;      // 투명 부분은 흰색
+    }
+
+    static int packBits(byte[] in, int len, byte[] out) {
+        int i = 0, o = 0;
+        while (i < len) {
+            int run = 1;
+            while (i + run < len && run < 128 && in[i + run] == in[i]) run++;
+            if (run >= 3) {
+                out[o++] = (byte) (1 - run);
+                out[o++] = in[i];
+                i += run;
+            } else {
+                int start = i, lit = 0;
+                while (i < len && lit < 128) {
+                    if (i + 2 < len && in[i] == in[i + 1] && in[i] == in[i + 2]) break;
+                    i++; lit++;
+                }
+                out[o++] = (byte) (lit - 1);
+                System.arraycopy(in, start, out, o, lit);
+                o += lit;
+            }
+        }
+        return o;
+    }
+}
