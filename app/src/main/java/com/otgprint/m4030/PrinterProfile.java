@@ -56,6 +56,11 @@ public final class PrinterProfile {
     public static PrinterProfile resolve(SharedPreferences prefs, String deviceId) { return resolve(prefs, deviceId, false); }
 
     public static PrinterProfile resolve(SharedPreferences prefs, String deviceId, boolean ipp) {
+        return resolve(prefs, deviceId, ipp, false);
+    }
+
+    /** @param ippColor IPP 로 물어봤을 때 컬러 인쇄가 된다고 답한 프린터 */
+    public static PrinterProfile resolve(SharedPreferences prefs, String deviceId, boolean ipp, boolean ippColor) {
         String maker = field(deviceId, "MFG", "MANUFACTURER");
         String model = field(deviceId, "MDL", "MODEL");
         String cmd = field(deviceId, "CMD", "COMMAND SET").toUpperCase(Locale.ROOT);
@@ -77,6 +82,7 @@ public final class PrinterProfile {
         if (choice == 1) lang = LANG_PCL;
         else if (choice == 2) lang = LANG_PS;
         else if (choice == 3) lang = LANG_IPP;
+        else if (ipp && ippColor) lang = LANG_IPP;       // 자동: 컬러 + IPP 면 컬러로 인쇄할 수 있는 IPP 우선
         else if (hasPcl5) lang = LANG_PCL;
         else if (hasPs) lang = LANG_PS;
         else if (ipp) lang = LANG_IPP;

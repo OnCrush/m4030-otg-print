@@ -78,7 +78,7 @@ public class MainActivity extends Activity {
     private int printerState = 0;        // 0 없음, 1 권한 필요, 2 준비됨
     private String printerName = "";
     private String deviceId = "", deviceIdFor = "", promptedFor = "";
-    private boolean ippAvail = false;
+    private boolean ippAvail = false, ippColor = false;
     private String usbKey = "", appliedKey = "";
     private String ippInfo = "";
     private TextView labsInfo;
@@ -1160,15 +1160,23 @@ public class MainActivity extends Activity {
         sb.append("지원 언어: ").append(p.cmd.isEmpty() ? "(알려주지 않음)" : p.cmd).append('\n');
         sb.append("IPP-over-USB: ").append(ippAvail ? "지원 ✓ (드라이버 없이·컬러)" : "지원 안 함").append('\n');
         sb.append("사용할 방식: ").append(p.langName()).append(p.pjl && !p.isIpp() ? " + PJL" : "");
-        if (p.isIpp() && ippAvail) {
+        if (ippAvail) {
             if (ippInfo.isEmpty()) {
                 ippInfo = "IPP 정보 읽는 중…";
                 final UsbDevice dev = UsbPrinter.findPrinter(usbManager);
                 if (dev != null && !printing) new Thread(() -> {
                     String inf = PrintRunner.readIppInfo(usbManager, dev);
-                    runOnUiThread(() -> { ippInfo = inf; applyLabsInfo(); });
+                    Boolean col = PrintRunner.cachedIppColor(dev);
+                    runOnUiThread(() -> {
+                        ippInfo = inf;
+                        ippColor = col != null && col;
+                        applyLabsInfo();
+                        applyPrinterState();
+                    });
                 }).start();
             }
+            if (prefs().getInt(PrinterProfile.PREF_LANG, 0) == 0 && ippColor)
+                sb.append("\n→ 컬러 프린터라서 [자동]이 IPP(컬러)를 골랐어요.");
             sb.append("\n\n[IPP] ").append(ippInfo);
         }
         if (!p.note.isEmpty()) sb.append("\n\n⚠ ").append(p.note);
@@ -1506,13 +1514,12 @@ public class MainActivity extends Activity {
             + "• 대량 인쇄 전에는 미리보기와 1장 시험 인쇄로 먼저 확인하세요.";
 
     /** 업데이트할 때마다 바꿔 줄 것: 내용이 바뀌면 다음 실행 때 한 번 표시 */
-    private static final String NOTES_ID = "2026-11-28-h";
+    private static final String NOTES_ID = "2026-11-28-i";
     private static final String NOTES_TITLE = "업데이트 내용";
     private static final String NOTES =
-            "• 미리보기를 위아래로 이어서 스크롤할 수 있어요. 미리보기 위의 [↔ 넘기기 / ↕ 스크롤]에서 고르면 기억돼요. (태블릿은 기본이 스크롤)\n"
-            + "• 안내 애니메이션을 손으로 넘길 수 있어요: 좌우로 밀거나 양쪽 ‹ ›를 누르면 이전·다음 단계, 가운데를 누르면 일시정지/재생\n"
-            + "• [고급 옵션 기본값으로 되돌리기]가 태블릿 화면 등에서 적용되지 않던 문제를 고쳤어요.\n"
-            + "• 프린터 이름 표시, 💾 프린터 목록 저장, ⓘ 앱 업데이트 버튼 (지난 업데이트)";
+            "• 🎨 컬러 프린터를 꽂으면 실험실 [자동]이 컬러로 인쇄할 수 있는 IPP 방식을 먼저 골라요. 인쇄 옵션에 [컬러 / 흑백]이 자동으로 나타나요. (컬러 레이저 포함)\n"
+            + "• 흑백 프린터와 M4030ND는 지금처럼 PCL로 인쇄해요.\n"
+            + "• 미리보기 위아래 스크롤, 안내 애니메이션 손으로 넘기기·일시정지, 고급 옵션 초기화 수정 (지난 업데이트)";
 
     private void showUpdateNotes() {
         String ver = "";
@@ -1715,9 +1722,10 @@ public class MainActivity extends Activity {
                 new Thread(() -> {
                     String id = PrintRunner.readDeviceId(usbManager, dev);
                     // Device ID 에 모델명이 없고 IPP 를 지원하면 IPP 로 이름을 물어봄
-                    if (PrinterProfile.field(id, "MDL", "MODEL").isEmpty() && IppUsb.supported(dev)) {
+                    if (IppUsb.supported(dev)) {
                         String inf = PrintRunner.readIppInfo(usbManager, dev);
-                        runOnUiThread(() -> ippInfo = inf);
+                        Boolean col = PrintRunner.cachedIppColor(dev);
+                        runOnUiThread(() -> { ippInfo = inf; ippColor = col != null && col; });
                     }
                     runOnUiThread(() -> {
                         deviceId = id;
@@ -1728,7 +1736,7 @@ public class MainActivity extends Activity {
                 }).start();
             }
         }
-        if (d == null) { deviceId = ""; deviceIdFor = ""; ippInfo = ""; appliedKey = ""; }
+        if (d == null) { deviceId = ""; deviceIdFor = ""; ippInfo = ""; appliedKey = ""; ippColor = false; }
         applyPrinterState();
         applyActions();
     }
@@ -1754,7 +1762,7 @@ public class MainActivity extends Activity {
                 .show();
     }
 
-    private PrinterProfile profile() { return PrinterProfile.resolve(prefs(), deviceId, ippAvail); }
+    private PrinterProfile profile() { return PrinterProfile.resolve(prefs(), deviceId, ippAvail, ippColor); }
     private boolean labsOn() { return prefs().getBoolean(PrinterProfile.PREF_LABS, false); }
 
     /** 연결된 프린터 이름: Device ID → 저장한 이름 → IPP 모델명 → USB 제품명 */

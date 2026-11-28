@@ -30,7 +30,7 @@ public final class PrintRunner {
     public static Result run(ContentResolver cr, SharedPreferences prefs, UsbManager um, UsbDevice dev,
                              List<SheetRenderer.PageRef> pages, List<int[]> faces, PrintOptions o, Callback cb) throws Exception {
         synchronized (LOCK) {
-            PrinterProfile profile = PrinterProfile.resolve(prefs, deviceId(um, dev), IppUsb.supported(dev));
+            PrinterProfile profile = profileFor(prefs, um, dev);
             if (profile.isIpp()) return runIpp(cr, um, dev, pages, faces, o, cb);
             Bitmap bmp = null;
             try (UsbPrinter usb = UsbPrinter.open(um, dev);
@@ -77,6 +77,29 @@ public final class PrintRunner {
         }
     }
 
+    /** 장치별 'IPP 로 물어본 컬러 지원 여부' 기억 (장치 경로 → 컬러 여부) */
+    private static final java.util.Map<String, Boolean> IPP_COLOR = new java.util.HashMap<>();
+
+    public static Boolean cachedIppColor(UsbDevice dev) {
+        synchronized (IPP_COLOR) { return dev == null ? null : IPP_COLOR.get(dev.getDeviceName()); }
+    }
+
+    /** 실험실 [자동]일 때만 IPP 로 컬러 지원 여부를 확인 (한 번 확인하면 기억) */
+    private static boolean ippColor(SharedPreferences prefs, UsbManager um, UsbDevice dev) {
+        if (!IppUsb.supported(dev) || !prefs.getBoolean(PrinterProfile.PREF_LABS, false)
+                || prefs.getInt(PrinterProfile.PREF_LANG, 0) != 0) return false;
+        Boolean c = cachedIppColor(dev);
+        if (c != null) return c;
+        readIppInfo(um, dev);
+        c = cachedIppColor(dev);
+        return c != null && c;
+    }
+
+    /** 지금 꽂힌 프린터에 맞는 출력 방식 */
+    static PrinterProfile profileFor(SharedPreferences prefs, UsbManager um, UsbDevice dev) {
+        return PrinterProfile.resolve(prefs, deviceId(um, dev), IppUsb.supported(dev), ippColor(prefs, um, dev));
+    }
+
     /** Device ID 읽기 (실패하면 빈 문자열) */
     private static String deviceId(UsbManager um, UsbDevice dev) {
         try (UsbPrinter usb = UsbPrinter.open(um, dev)) {
@@ -107,6 +130,7 @@ public final class PrintRunner {
             try (IppUsb t = IppUsb.open(um, dev)) {
                 IppClient.Response a = new IppClient(t, "localhost", "/ipp/print").getPrinterAttributes();
                 if (!a.ok()) return "IPP 응답 오류 (HTTP " + a.httpStatus + ")";
+                synchronized (IPP_COLOR) { IPP_COLOR.put(dev.getDeviceName(), IppPrint.supportsColor(a)); }
                 return IppPrint.describe(a);
             } catch (Exception e) {
                 return "IPP 연결 실패: " + e.getMessage();
@@ -117,7 +141,7 @@ public final class PrintRunner {
     /** 초기화(긴급 정지) 명령만 보냄 */
     public static void reset(SharedPreferences prefs, UsbManager um, UsbDevice dev) throws Exception {
         synchronized (LOCK) {
-            PrinterProfile p = PrinterProfile.resolve(prefs, deviceId(um, dev), IppUsb.supported(dev));
+            PrinterProfile p = profileFor(prefs, um, dev);
             if (p.isIpp()) throw new java.io.IOException("IPP(잉크젯) 프린터는 이미 받은 작업을 앱에서 지울 수 없어요. 프린터의 취소 버튼을 눌러 주세요.");
             try (UsbPrinter usb = UsbPrinter.open(um, dev)) {
                 PrinterWriter.create(p, usb).sendReset();
@@ -141,7 +165,7 @@ public final class PrintRunner {
         synchronized (LOCK) {
             Bitmap bmp = null;
             String id = deviceId(um, dev);
-            final PrinterProfile profile = PrinterProfile.resolve(prefs, id, IppUsb.supported(dev));
+            final PrinterProfile profile = profileFor(prefs, um, dev);
             final PrintOptions o = new PrintOptions();
             o.load(prefs);
             o.duplex = 0; o.copies = 1; o.nup = 1;
