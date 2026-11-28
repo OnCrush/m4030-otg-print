@@ -135,7 +135,6 @@ public class MainActivity extends Activity {
         previewEngine.setListener(i -> { if (pager != null) pager.invalidate(); });
         viewerEngine = new ViewerEngine(getContentResolver());
         viewerEngine.setListener(i -> { if (docView != null) docView.invalidate(); });
-        styleSystemBars(getWindow(), C_VIEW_BG, true);
         buildMain();
 
         IntentFilter f = new IntentFilter(ACTION_USB_PERMISSION);
@@ -151,9 +150,11 @@ public class MainActivity extends Activity {
     @Override
     public void onConfigurationChanged(Configuration c) {
         super.onConfigurationChanged(c);
+        boolean reopenPrint = printDlg != null && printDlg.isShowing();
+        if (reopenPrint) printDlg.dismiss();
         buildMain();
-        // 열려 있는 시트는 새 화면 크기에 맞게 다시 만듦
-        if (printDlg != null && printDlg.isShowing()) { printDlg.dismiss(); showPrintScreen(); }
+        // 휴대폰 화면에서는 인쇄 화면을 다시 열고, 넓은 화면에서는 메인에 이미 함께 보임
+        if (reopenPrint && !isWide()) showPrintScreen();
         if (connectDlg != null && connectDlg.isShowing()) { connectDlg.dismiss(); showConnectSheet(); }
     }
 
@@ -189,16 +190,21 @@ public class MainActivity extends Activity {
     // 메인 화면 (문서 보기)
     // ======================================================================
 
+    private static final int C_BAR = 0xF5FFFFFF;
+
     private void buildMain() {
+        pager = null; printBtn = null; spDot = null; docView = null; fab = null; pageInd = null;
+        styleSystemBars(getWindow(), Color.WHITE, true);
+        if (isWide()) { buildWide(); return; }
+
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(C_VIEW_BG);
 
         if (pages.isEmpty()) {
             root.addView(emptyState(), new FrameLayout.LayoutParams(-1, -1));
-            docView = null;
         } else {
             docView = new DocumentView(this, viewerEngine);
-            docView.setInsets(dp(64), dp(96));
+            docView.setInsets(dp(60), dp(96));
             docView.setPages(aspects);
             docView.setListener(new DocumentView.Listener() {
                 @Override public void onScrolled(float dy, float y) {
@@ -216,15 +222,11 @@ public class MainActivity extends Activity {
             root.addView(docView, new FrameLayout.LayoutParams(-1, -1));
         }
 
-        // 떠 있는 반투명 상단 바
+        // 상단 바: 화면 폭 전체, 칸 구분 없는 한 줄 (스크롤하면 숨김)
         topBar = buildTopBar();
-        FrameLayout.LayoutParams tlp = new FrameLayout.LayoutParams(-1, dp(52), Gravity.TOP);
-        int side = isWide() ? dp(24) : dp(10);
-        tlp.setMargins(side, dp(8), side, 0);
-        root.addView(topBar, tlp);
+        root.addView(topBar, new FrameLayout.LayoutParams(-1, dp(56), Gravity.TOP));
         barShown = true;
 
-        // 페이지 표시
         pageInd = label("", 13, Color.WHITE, true);
         pageInd.setGravity(Gravity.CENTER);
         pageInd.setPadding(dp(12), dp(5), dp(12), dp(5));
@@ -234,7 +236,6 @@ public class MainActivity extends Activity {
         plp.setMargins(dp(16), 0, 0, dp(30));
         root.addView(pageInd, plp);
 
-        // 인쇄 버튼 (떠 있는 버튼)
         fab = label("", 16, Color.WHITE, true);
         fab.setGravity(Gravity.CENTER);
         fab.setPadding(dp(24), 0, dp(26), 0);
@@ -251,52 +252,61 @@ public class MainActivity extends Activity {
         refreshPreview();
     }
 
+    /** 넓은 화면(태블릿 가로): 상단 바 + 왼쪽 미리보기 / 오른쪽 연결·파일·옵션·인쇄 버튼을 한 화면에 */
+    private void buildWide() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Color.WHITE);
+        topBar = buildTopBar();
+        root.addView(topBar, new LinearLayout.LayoutParams(-1, dp(56)));
+        root.addView(buildPanel(true), new LinearLayout.LayoutParams(-1, 0, 1));
+        setContentView(root);
+        applyPrinterState();
+        refreshPreview();
+    }
+
     private LinearLayout buildTopBar() {
         LinearLayout bar = new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setPadding(dp(4), 0, dp(6), 0);
-        GradientDrawable bg = round(0xE6FFFFFF, dp(16), 0);
-        bg.setStroke(dp(1), 0x0F000000);
-        bar.setBackground(bg);
-        bar.setElevation(dp(3));
+        bar.setPadding(dp(8), 0, dp(8), 0);
+        bar.setBackgroundColor(C_BAR);
 
-        TextView open = iconButton("📂", "PDF 열기");
+        TextView open = label("📂  PDF 열기", 15, C_PRIMARY, true);
+        open.setGravity(Gravity.CENTER_VERTICAL);
+        open.setPadding(dp(8), 0, dp(10), 0);
+        open.setContentDescription("PDF 파일 열기");
         open.setOnClickListener(v -> { if (!printing) pickFiles(); });
-        bar.addView(open, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        bar.addView(open, new LinearLayout.LayoutParams(-2, -1));
 
-        TextView title = label(pages.isEmpty() ? "OTG 인쇄" : docTitle, 15, C_TEXT, true);
+        TextView title = label(pages.isEmpty() ? "" : docTitle, 14, C_SUB, false);
         title.setSingleLine(true);
         title.setEllipsize(TextUtils.TruncateAt.MIDDLE);
-        title.setPadding(dp(4), 0, dp(6), 0);
+        title.setPadding(dp(2), 0, dp(8), 0);
         bar.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
 
-        // 작은 연결 상태 칩 (누르면 연결 시트)
-        LinearLayout chip = new LinearLayout(this);
-        chip.setGravity(Gravity.CENTER_VERTICAL);
-        chip.setPadding(dp(10), 0, dp(12), 0);
-        chip.setBackground(round(C_SEG, dp(15), 0));
+        LinearLayout status = new LinearLayout(this);
+        status.setGravity(Gravity.CENTER_VERTICAL);
+        status.setPadding(dp(8), 0, dp(8), 0);
         chipDot = new View(this);
-        chip.addView(chipDot, new LinearLayout.LayoutParams(dp(8), dp(8)));
-        chipText = label("", 12, C_TEXT, true);
+        status.addView(chipDot, new LinearLayout.LayoutParams(dp(8), dp(8)));
+        chipText = label("", 13, C_TEXT, true);
         chipText.setPadding(dp(6), 0, 0, 0);
-        chip.addView(chipText);
-        chip.setContentDescription("프린터 연결 상태. 누르면 연결 방법");
-        chip.setOnClickListener(v -> showConnectSheet());
-        bar.addView(chip, new LinearLayout.LayoutParams(-2, dp(30)));
+        status.addView(chipText);
+        status.setContentDescription("프린터 연결 상태. 누르면 연결 방법");
+        status.setOnClickListener(v -> showConnectSheet());
+        bar.addView(status, new LinearLayout.LayoutParams(-2, -1));
 
-        TextView stop = label("■ 정지", 12, C_ERR, true);
+        TextView stop = label("■ 정지", 13, C_ERR, true);
         stop.setGravity(Gravity.CENTER);
-        stop.setPadding(dp(10), 0, dp(10), 0);
-        stop.setBackground(round(C_ERR_SOFT, dp(15), 0));
+        stop.setPadding(dp(8), 0, dp(8), 0);
         stop.setContentDescription("긴급 정지: 인쇄 전송을 멈추고 프린터를 초기화");
         stop.setOnClickListener(v -> emergencyStop());
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-2, dp(30));
-        slp.leftMargin = dp(6);
-        bar.addView(stop, slp);
+        bar.addView(stop, new LinearLayout.LayoutParams(-2, -1));
 
         TextView info = iconButton("ⓘ", "정보 및 이용 약관");
+        info.setTextColor(C_SUB);
         info.setOnClickListener(v -> showInfo());
-        bar.addView(info, new LinearLayout.LayoutParams(dp(40), dp(44)));
+        bar.addView(info, new LinearLayout.LayoutParams(dp(40), -1));
         return bar;
     }
 
@@ -353,8 +363,9 @@ public class MainActivity extends Activity {
     // 인쇄 화면 (미리보기 + 옵션)
     // ======================================================================
 
+    /** 휴대폰: [인쇄]를 누르면 열리는 전체 화면 (위 미리보기 / 아래 옵션) */
     private void showPrintScreen() {
-        if (pages.isEmpty()) return;
+        if (pages.isEmpty() || isWide()) return;
         refreshPreview();
         final Dialog dlg = new Dialog(this, android.R.style.Theme_Material_Light_NoActionBar);
         printDlg = dlg;
@@ -362,51 +373,70 @@ public class MainActivity extends Activity {
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(C_BG);
+        root.setBackgroundColor(Color.WHITE);
 
-        // 머리글
         LinearLayout head = new LinearLayout(this);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        head.setBackgroundColor(Color.WHITE);
         head.setPadding(dp(4), dp(4), dp(16), dp(4));
         TextView close = iconButton("✕", "닫기");
         close.setOnClickListener(v -> dlg.dismiss());
         head.addView(close, new LinearLayout.LayoutParams(dp(48), dp(48)));
         head.addView(label("인쇄", 18, C_TEXT, true), new LinearLayout.LayoutParams(0, -2, 1));
-        previewInfo = label("", 13, C_SUB, false);
-        head.addView(previewInfo);
         root.addView(head);
-        View line = new View(this);
-        line.setBackgroundColor(C_LINE);
-        root.addView(line, new LinearLayout.LayoutParams(-1, dp(1)));
+        root.addView(buildPanel(false), new LinearLayout.LayoutParams(-1, 0, 1));
 
-        // 미리보기
-        FrameLayout pv = new FrameLayout(this);
-        pv.setBackgroundColor(C_VIEW_BG);
+        dlg.setContentView(root);
+        if (dlg.getWindow() != null) setResize(dlg.getWindow());
+        dlg.setOnDismissListener(d -> {
+            if (printDlg == dlg) { printDlg = null; pager = null; printBtn = null; spDot = null; previewInfo = null; }
+        });
+        dlg.show();
+        applyPrinterState();
+        applyActions();
+    }
+
+    /**
+     * 미리보기 + 옵션 + 인쇄 버튼 묶음.
+     * @param inline true = 넓은 화면 메인에 바로 표시 (파일 줄 포함), false = 휴대폰 인쇄 화면
+     */
+    private View buildPanel(boolean inline) {
+        // 미리보기 영역
+        LinearLayout left = new LinearLayout(this);
+        left.setOrientation(LinearLayout.VERTICAL);
+        left.setBackgroundColor(C_VIEW_BG);
+        LinearLayout ph = new LinearLayout(this);
+        ph.setGravity(Gravity.CENTER_VERTICAL);
+        ph.setPadding(dp(16), dp(10), dp(16), 0);
+        ph.addView(label("미리보기", 14, C_TEXT, true), new LinearLayout.LayoutParams(0, -2, 1));
+        previewInfo = label("", 12, C_SUB, false);
+        ph.addView(previewInfo);
+        left.addView(ph);
         pager = new PreviewPager(this, previewEngine, false);
         pager.setIndex(previewIndex);
         pager.setListener(new PreviewPager.Listener() {
             @Override public void onPageChanged(int i) { previewIndex = i; }
             @Override public void onTap(int i) { }
-            @Override public void onEmptyTap() { }
+            @Override public void onEmptyTap() { if (pages.isEmpty() && !printing) pickFiles(); }
         });
-        pager.setEmptyText("인쇄할 면이 없어요", "페이지 범위나 [인쇄할 면]을 확인하세요");
-        pv.addView(pager, new FrameLayout.LayoutParams(-1, -1));
+        if (pages.isEmpty()) pager.setEmptyText("PDF 파일 열기", "여기를 눌러 인쇄할 파일을 고르세요");
+        else pager.setEmptyText("인쇄할 면이 없어요", "페이지 범위나 [인쇄할 면]을 확인하세요");
+        left.addView(pager, new LinearLayout.LayoutParams(-1, 0, 1));
 
         // 옵션
         LinearLayout optCol = new LinearLayout(this);
         optCol.setOrientation(LinearLayout.VERTICAL);
         optCol.setPadding(dp(16), dp(4), dp(16), dp(20));
         optCol.addView(printerRow());
+        if (inline) optCol.addView(fileRow());
         buildOptions(optCol);
         ScrollView optScroll = new ScrollView(this);
+        optScroll.setBackgroundColor(Color.WHITE);
         optScroll.addView(optCol);
-
         View bar = printBar();
 
         if (isWide()) {
             LinearLayout row = new LinearLayout(this);
-            row.addView(pv, new LinearLayout.LayoutParams(0, -1, 1.25f));
+            row.addView(left, new LinearLayout.LayoutParams(0, -1, 1.2f));
             View vline = new View(this);
             vline.setBackgroundColor(C_LINE);
             row.addView(vline, new LinearLayout.LayoutParams(dp(1), -1));
@@ -416,27 +446,40 @@ public class MainActivity extends Activity {
             right.addView(optScroll, new LinearLayout.LayoutParams(-1, 0, 1));
             right.addView(bar);
             row.addView(right, new LinearLayout.LayoutParams(0, -1, 1));
-            root.addView(row, new LinearLayout.LayoutParams(-1, 0, 1));
-        } else {
-            // 휴대폰: 위쪽 미리보기 고정, 아래쪽 옵션 스크롤 → 옵션을 바꾸면 바로 위에서 확인
-            int h = (int) (getResources().getDisplayMetrics().heightPixels * 0.42f);
-            root.addView(pv, new LinearLayout.LayoutParams(-1, h));
-            View sep = new View(this);
-            sep.setBackgroundColor(C_LINE);
-            root.addView(sep, new LinearLayout.LayoutParams(-1, dp(1)));
-            optScroll.setBackgroundColor(Color.WHITE);
-            root.addView(optScroll, new LinearLayout.LayoutParams(-1, 0, 1));
-            root.addView(bar);
+            return row;
         }
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        int h = (int) (getResources().getDisplayMetrics().heightPixels * 0.42f);
+        col.addView(left, new LinearLayout.LayoutParams(-1, h));
+        View sep = new View(this);
+        sep.setBackgroundColor(C_LINE);
+        col.addView(sep, new LinearLayout.LayoutParams(-1, dp(1)));
+        col.addView(optScroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        col.addView(bar);
+        return col;
+    }
 
-        dlg.setContentView(root);
-        if (dlg.getWindow() != null) setResize(dlg.getWindow());
-        dlg.setOnDismissListener(d -> {
-            if (printDlg == dlg) { printDlg = null; pager = null; printBtn = null; spDot = null; }
-        });
-        dlg.show();
-        applyPrinterState();
-        applyActions();
+    /** 넓은 화면용 파일 줄 */
+    private View fileRow() {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(12), dp(8), dp(8), dp(8));
+        row.setBackground(round(C_SEG, dp(12), 0));
+        TextView t = label(pages.isEmpty() ? "선택된 파일 없음" : "📄 " + docTitle + "  ·  " + pages.size() + "쪽", 14,
+                pages.isEmpty() ? C_SUB : C_TEXT, !pages.isEmpty());
+        t.setSingleLine(true);
+        t.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        row.addView(t, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView b = label(pages.isEmpty() ? "PDF 열기" : "변경", 13, Color.WHITE, true);
+        b.setPadding(dp(14), dp(8), dp(14), dp(8));
+        b.setBackground(round(C_PRIMARY, dp(16), 0));
+        b.setOnClickListener(v -> { if (!printing) pickFiles(); });
+        row.addView(b);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = dp(8);
+        row.setLayoutParams(lp);
+        return row;
     }
 
     /** 인쇄 화면 안의 작은 프린터 상태 줄 */
@@ -667,7 +710,8 @@ public class MainActivity extends Activity {
         String m = msg;
         int col = msgColor;
         if (m.isEmpty()) {
-            if (rangeError) { m = "페이지 범위 형식을 확인해 주세요. (예: 1-3, 5)"; col = C_ERR; }
+            if (pages.isEmpty()) { m = "PDF 파일을 열면 인쇄할 수 있어요."; col = C_SUB; }
+            else if (rangeError) { m = "페이지 범위 형식을 확인해 주세요. (예: 1-3, 5)"; col = C_ERR; }
             else if (sheets.isEmpty()) { m = "인쇄할 면이 없어요. 페이지 범위나 [인쇄할 면]을 확인하세요."; col = C_ERR; }
             else if (printerState != 2) { m = "프린터를 연결하면 바로 인쇄할 수 있어요."; col = C_WARN; }
             else { m = "준비 완료 · " + opts.copies + "부"; col = C_OK; }
@@ -683,7 +727,7 @@ public class MainActivity extends Activity {
             appendLog(s);
             applyActions();
             // 인쇄 화면이 닫혀 있으면 짧은 알림으로
-            if (printDlg == null && !s.startsWith("전송 중")) android.widget.Toast.makeText(this, s, android.widget.Toast.LENGTH_LONG).show();
+            if (printDlg == null && !isWide() && !s.startsWith("전송 중")) android.widget.Toast.makeText(this, s, android.widget.Toast.LENGTH_LONG).show();
         });
     }
 
