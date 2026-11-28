@@ -93,7 +93,9 @@ public class MainActivity extends Activity {
     // ================= 메인 화면 뷰 =================
     private DocumentView docView;
     private LinearLayout topBar;
-    private TextView statusIcon, statusLabel, guideIcon, guideLabel, pageInd, fab;
+    private TextView statusChip, guideChip, printerSub, pageInd, fab;
+    private View titleRow;
+    private String usbInfo = "";
 
     // ================= 인쇄 진행 창 =================
     private Dialog progDlg;
@@ -153,6 +155,7 @@ public class MainActivity extends Activity {
         else registerReceiver(usbReceiver, f);
 
         if (!prefs().getBoolean(TERMS_KEY, false)) showTermsDialog();
+        else if (!NOTES_ID.equals(prefs().getString("seen_notes", ""))) showUpdateNotes();
         handleIntent(getIntent());
     }
 
@@ -213,7 +216,7 @@ public class MainActivity extends Activity {
             root.addView(emptyState(), new FrameLayout.LayoutParams(-1, -1));
         } else {
             docView = new DocumentView(this, viewerEngine);
-            docView.setInsets(dp(110), dp(96));
+            docView.setInsets(dp(100), dp(96));
             docView.setPages(aspects);
             docView.setListener(new DocumentView.Listener() {
                 @Override public void onScrolled(float dy, float y) {
@@ -274,74 +277,87 @@ public class MainActivity extends Activity {
         refreshPreview();
     }
 
-    /** 상단: 1줄 제목 바(앱 이름 · 파일 이름 · ⓘ) + 2줄 도구 모음 */
+    /**
+     * 상단: 제목 줄(앱 이름 · 파일 · 현재 프린터 · ⓘ) + 얇은 도구 모음.
+     * 휴대폰에서 스크롤하면 제목 줄만 숨고 도구 모음은 남는다.
+     */
     private LinearLayout buildTopBar() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setBackgroundColor(C_BAR);
         box.setElevation(dp(2));
 
-        // 제목 바
+        // 제목 줄
         LinearLayout title = new LinearLayout(this);
         title.setGravity(Gravity.CENTER_VERTICAL);
         title.setPadding(dp(16), 0, dp(4), 0);
-        TextView app = label("OTG 인쇄", 18, C_TEXT, true);
-        title.addView(app);
-        TextView file = label(pages.isEmpty() ? "" : "  ·  " + docTitle, 14, C_SUB, false);
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout l1 = new LinearLayout(this);
+        l1.setGravity(Gravity.CENTER_VERTICAL);
+        l1.addView(label("OTG 인쇄", 17, C_TEXT, true));
+        TextView file = label(pages.isEmpty() ? "" : "  ·  " + docTitle, 13, C_SUB, false);
         file.setSingleLine(true);
         file.setEllipsize(TextUtils.TruncateAt.MIDDLE);
-        title.addView(file, new LinearLayout.LayoutParams(0, -2, 1));
+        l1.addView(file, new LinearLayout.LayoutParams(0, -2, 1));
+        texts.addView(l1);
+        printerSub = label("", 12, C_SUB, false);
+        printerSub.setSingleLine(true);
+        printerSub.setEllipsize(TextUtils.TruncateAt.END);
+        printerSub.setOnClickListener(v -> showPrinterPicker());
+        texts.addView(printerSub);
+        title.addView(texts, new LinearLayout.LayoutParams(0, -2, 1));
         TextView info = iconButton("ⓘ", "정보 및 이용 약관");
         info.setTextColor(C_SUB);
         info.setOnClickListener(v -> showInfo());
-        title.addView(info, new LinearLayout.LayoutParams(dp(48), dp(48)));
-        box.addView(title, new LinearLayout.LayoutParams(-1, dp(50)));
+        title.addView(info, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        titleRow = title;
+        box.addView(title, new LinearLayout.LayoutParams(-1, dp(54)));
 
-        // 도구 모음 (아이콘 + 글자)
+        // 도구 모음: 왼쪽은 가로로 밀리는 칩, 오른쪽은 고정 버튼
         LinearLayout tools = new LinearLayout(this);
         tools.setGravity(Gravity.CENTER_VERTICAL);
-        tools.setPadding(dp(4), 0, dp(4), dp(2));
-        tools.addView(toolItem("📂", "파일 열기", C_PRIMARY, v -> { if (!printing) pickFiles(); }), toolLp());
-        LinearLayout st = toolItem("●", "", C_TEXT, v -> {
+        tools.setPadding(dp(8), 0, dp(8), dp(6));
+        LinearLayout chips = new LinearLayout(this);
+        chips.setGravity(Gravity.CENTER_VERTICAL);
+        chips.addView(chip("📂 열기", C_PRIMARY, C_PRIMARY_SOFT, v -> { if (!printing) pickFiles(); }));
+        statusChip = chip("", C_TEXT, C_SEG, v -> {
             if (printerState == 1) deviceWithPermission(); else showConnectSheet();
         });
-        statusIcon = (TextView) st.getChildAt(0);
-        statusLabel = (TextView) st.getChildAt(1);
-        tools.addView(st, toolLp());
-        LinearLayout gd = toolItem("🔌", "연결 방법", C_TEXT, v -> showConnectSheet());
-        guideIcon = (TextView) gd.getChildAt(0);
-        guideLabel = (TextView) gd.getChildAt(1);
-        tools.addView(gd, toolLp());
-        tools.addView(toolItem("■", "긴급 정지", C_ERR, v -> emergencyStop()), toolLp());
-        if (isWide()) tools.addView(toolItem("🖨", "인쇄", C_PRIMARY, v -> startPrint()), toolLp());
-        else tools.addView(toolItem("⚙", "인쇄 옵션", C_PRIMARY, v -> showPrintScreen()), toolLp());
-        box.addView(tools, new LinearLayout.LayoutParams(-1, dp(56)));
+        chips.addView(statusChip);
+        guideChip = chip("🔌 연결 방법", C_TEXT, 0, v -> showConnectSheet());
+        chips.addView(guideChip);
+        chips.addView(chip("🖨 프린터 변경", C_TEXT, 0, v -> showPrinterPicker()));
+        android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        hs.addView(chips);
+        tools.addView(hs, new LinearLayout.LayoutParams(0, -2, 1));
+        tools.addView(chip("■ 정지", C_ERR, C_ERR_SOFT, v -> emergencyStop()));
+        if (isWide()) tools.addView(chip("🖨 인쇄", Color.WHITE, C_PRIMARY, v -> startPrint()));
+        else tools.addView(chip("⚙ 인쇄 옵션", Color.WHITE, C_PRIMARY, v -> showPrintScreen()));
+        box.addView(tools, new LinearLayout.LayoutParams(-1, dp(42)));
         return box;
     }
 
-    private LinearLayout.LayoutParams toolLp() { return new LinearLayout.LayoutParams(0, -1, 1); }
-
-    private LinearLayout toolItem(String icon, String text, int color, View.OnClickListener l) {
-        LinearLayout it = new LinearLayout(this);
-        it.setOrientation(LinearLayout.VERTICAL);
-        it.setGravity(Gravity.CENTER);
-        TextView ic = label(icon, 18, color, false);
-        ic.setGravity(Gravity.CENTER);
-        TextView tx = label(text, 11, color, true);
-        tx.setGravity(Gravity.CENTER);
-        tx.setSingleLine(true);
-        it.addView(ic);
-        it.addView(tx);
-        it.setContentDescription(text);
-        it.setOnClickListener(l);
-        it.setBackground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x22000000), null, round(Color.WHITE, dp(12), 0)));
-        return it;
+    /** 얇은 알약 모양 도구 버튼 */
+    private TextView chip(String text, int fg, int bg, View.OnClickListener l) {
+        TextView t = label(text, 13, fg, true);
+        t.setGravity(Gravity.CENTER);
+        t.setSingleLine(true);
+        t.setPadding(dp(12), 0, dp(12), 0);
+        if (bg != 0) t.setBackground(round(bg, dp(16), 0));
+        else t.setBackground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x22000000), null, round(Color.WHITE, dp(16), 0)));
+        t.setOnClickListener(l);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, dp(32));
+        lp.leftMargin = dp(4);
+        t.setLayoutParams(lp);
+        return t;
     }
 
     private void showBar(boolean show) {
-        if (topBar == null || show == barShown) return;
+        if (topBar == null || titleRow == null || show == barShown) return;
         barShown = show;
-        topBar.animate().translationY(show ? 0 : -(topBar.getHeight() + dp(16)))
+        topBar.animate().translationY(show ? 0 : -titleRow.getHeight())
                 .setDuration(200).setInterpolator(new DecelerateInterpolator());
     }
 
@@ -349,7 +365,7 @@ public class MainActivity extends Activity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER);
-        box.setPadding(dp(32), dp(80), dp(32), dp(32));
+        box.setPadding(dp(32), dp(110), dp(32), dp(32));
 
         TextView icon = label("📄", 56, C_TEXT, false);
         icon.setGravity(Gravity.CENTER);
@@ -399,7 +415,7 @@ public class MainActivity extends Activity {
 
     /** 휴대폰: [인쇄]를 누르면 열리는 전체 화면 (위 미리보기 / 아래 옵션) */
     private void showPrintScreen() {
-        if (pages.isEmpty() || isWide()) return;
+        if (isWide()) return;
         refreshPreview();
         final Dialog dlg = new Dialog(this, android.R.style.Theme_Material_Light_NoActionBar);
         printDlg = dlg;
@@ -532,7 +548,7 @@ public class MainActivity extends Activity {
         spAction.setBackground(round(Color.WHITE, dp(16), 0));
         spAction.setOnClickListener(v -> {
             if (printerState == 1) deviceWithPermission();
-            else if (printerState == 2) showLabs();
+            else if (printerState == 2) showPrinterPicker();
             else showConnectSheet();
         });
         row.addView(spAction);
@@ -844,7 +860,7 @@ public class MainActivity extends Activity {
         labs.setGravity(Gravity.CENTER);
         labs.setMinHeight(dp(48));
         labs.setPadding(0, dp(8), 0, 0);
-        labs.setOnClickListener(v -> showLabs());
+        labs.setOnClickListener(v -> showPrinterPicker());
         box.addView(labs);
 
         ScrollView sv = new ScrollView(this);
@@ -867,36 +883,38 @@ public class MainActivity extends Activity {
     // 실험실 (다른 프린터)
     // ======================================================================
 
-    private void showLabs() {
+    /** 프린터 선택: M4030ND(기본) / 다른 USB 프린터(실험실) */
+    private void showPrinterPicker() {
         final Dialog dlg = new Dialog(this);
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(22), dp(20), dp(22), dp(16));
+        box.setPadding(dp(20), dp(20), dp(20), dp(16));
         box.setBackground(round(Color.WHITE, dp(24), 0));
 
-        LinearLayout head = new LinearLayout(this);
-        head.setGravity(Gravity.CENTER_VERTICAL);
-        head.addView(label("🧪", 26, C_TEXT, false));
-        LinearLayout ht = new LinearLayout(this);
-        ht.setOrientation(LinearLayout.VERTICAL);
-        ht.setPadding(dp(12), 0, 0, 0);
-        ht.addView(label("실험실 · 다른 프린터", 18, C_TEXT, true));
-        ht.addView(label("베타 기능이에요. 기본은 M4030ND 방식입니다.", 12, C_SUB, false));
-        head.addView(ht, new LinearLayout.LayoutParams(0, -2, 1));
-        box.addView(head);
+        box.addView(label("프린터 선택", 19, C_TEXT, true));
+        TextView conn = label(printerSummary().replace("  ›", ""), 13, C_SUB, false);
+        conn.setPadding(0, dp(4), 0, dp(6));
+        box.addView(conn);
 
         final LinearLayout more = new LinearLayout(this);
         more.setOrientation(LinearLayout.VERTICAL);
-        View sw = switchRow("다른 프린터 사용", "켜면 프린터의 지원 언어를 보고 출력 방식을 고릅니다", labsOn(), v -> {
-            prefs().edit().putBoolean(PrinterProfile.PREF_LABS, v).apply();
-            more.setVisibility(v ? View.VISIBLE : View.GONE);
+        final View[] cards = new View[2];
+        cards[0] = choiceCard("Samsung M4030ND", "기본 · 바로 사용 가능", !labsOn(), v -> {
+            prefs().edit().putBoolean(PrinterProfile.PREF_LABS, false).apply();
+            styleChoice(cards[0], true); styleChoice(cards[1], false);
+            more.setVisibility(View.GONE);
+            applyPrinterState();
+        });
+        cards[1] = choiceCard("다른 USB 프린터  🧪 베타", "PCL · PostScript를 지원하는 레이저 프린터", labsOn(), v -> {
+            prefs().edit().putBoolean(PrinterProfile.PREF_LABS, true).apply();
+            styleChoice(cards[0], false); styleChoice(cards[1], true);
+            more.setVisibility(View.VISIBLE);
             applyLabsInfo();
             applyPrinterState();
         });
-        LinearLayout.LayoutParams swlp = new LinearLayout.LayoutParams(-1, -2);
-        swlp.topMargin = dp(10);
-        box.addView(sw, swlp);
+        box.addView(cards[0]);
+        box.addView(cards[1]);
 
         more.addView(fieldLabel("출력 방식"));
         more.addView(segmented(new String[]{"자동", "PCL", "PostScript"}, prefs().getInt(PrinterProfile.PREF_LANG, 0), v -> {
@@ -914,23 +932,30 @@ public class MainActivity extends Activity {
         Button test = filledButton("🖨  시험 인쇄 (1장)", 0xFF6A1B9A);
         test.setOnClickListener(v -> testPrint());
         more.addView(test);
+        TextView guide = label("• 대부분의 사무용 레이저(HP·삼성·교세라·리코·제록스·브라더 일부)는 PCL이나 PostScript를 지원해요.\n"
+                + "• 저가형 GDI 프린터와 대부분의 잉크젯은 아직 지원하지 않아요.\n"
+                + "• 먼저 [시험 인쇄]로 확인하세요. 이상하면 [■ 정지]를 누르세요.", 12, C_SUB, false);
+        guide.setLineSpacing(0, 1.3f);
+        guide.setPadding(0, dp(12), 0, 0);
+        more.addView(guide);
         more.setVisibility(labsOn() ? View.VISIBLE : View.GONE);
         box.addView(more);
 
-        TextView guide = label("• 대부분의 사무용 레이저 프린터(HP·삼성·교세라·리코·제록스·브라더 일부)는 PCL이나 PostScript를 지원해요.\n"
-                + "• 저가형 GDI 프린터와 대부분의 잉크젯은 아직 지원하지 않아요.\n"
-                + "• 먼저 [시험 인쇄]로 확인한 뒤 사용하세요. 이상하면 상단의 [긴급 정지]를 누르세요.", 12, C_SUB, false);
-        guide.setLineSpacing(0, 1.3f);
-        guide.setPadding(0, dp(14), 0, 0);
-        box.addView(guide);
-
-        Button close = baseButton("닫기");
-        close.setTextColor(C_TEXT);
-        close.setBackground(round(C_SEG, dp(14), 0));
+        LinearLayout btns = new LinearLayout(this);
+        btns.setPadding(0, dp(14), 0, 0);
+        Button how = baseButton("🔌 연결 방법");
+        how.setTextColor(C_ACCENT);
+        how.setBackground(round(0xFFFFF1E5, dp(14), 0));
+        how.setOnClickListener(v -> { dlg.dismiss(); showConnectSheet(); });
+        Button close = baseButton("완료");
+        close.setTextColor(Color.WHITE);
+        close.setBackground(round(C_PRIMARY, dp(14), 0));
         close.setOnClickListener(v -> dlg.dismiss());
-        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-1, dp(48));
-        clp.topMargin = dp(14);
-        box.addView(close, clp);
+        LinearLayout.LayoutParams b1 = new LinearLayout.LayoutParams(0, dp(48), 1);
+        b1.rightMargin = dp(8);
+        btns.addView(how, b1);
+        btns.addView(close, new LinearLayout.LayoutParams(0, dp(48), 1));
+        box.addView(btns);
 
         ScrollView sv = new ScrollView(this);
         sv.addView(box);
@@ -941,10 +966,36 @@ public class MainActivity extends Activity {
             w.setLayout(Math.min(dp(480), (int) (getResources().getDisplayMetrics().widthPixels * 0.94f)),
                     ViewGroup.LayoutParams.WRAP_CONTENT);
         }
-        dlg.setOnDismissListener(d -> labsInfo = null);
+        dlg.setOnDismissListener(d -> { labsInfo = null; applyPrinterState(); refreshPreview(); });
         dlg.show();
         applyLabsInfo();
         refreshPrinter();
+    }
+
+    private View choiceCard(String title, String sub, boolean selected, View.OnClickListener l) {
+        LinearLayout c = new LinearLayout(this);
+        c.setGravity(Gravity.CENTER_VERTICAL);
+        c.setPadding(dp(14), dp(12), dp(14), dp(12));
+        LinearLayout tx = new LinearLayout(this);
+        tx.setOrientation(LinearLayout.VERTICAL);
+        tx.addView(label(title, 15, C_TEXT, true));
+        tx.addView(label(sub, 12, C_SUB, false));
+        c.addView(tx, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView check = label("✓", 18, C_PRIMARY, true);
+        c.addView(check);
+        c.setOnClickListener(l);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = dp(8);
+        c.setLayoutParams(lp);
+        styleChoice(c, selected);
+        return c;
+    }
+
+    private void styleChoice(View card, boolean on) {
+        GradientDrawable g = round(on ? C_PRIMARY_SOFT : Color.WHITE, dp(14), 0);
+        g.setStroke(dp(on ? 2 : 1), on ? C_PRIMARY : C_LINE);
+        card.setBackground(g);
+        ((LinearLayout) card).getChildAt(1).setVisibility(on ? View.VISIBLE : View.INVISIBLE);
     }
 
     private void applyLabsInfo() {
@@ -1049,14 +1100,15 @@ public class MainActivity extends Activity {
         try { ver = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception ignored) { }
         col.addView(infoCard("앱 정보", "OTG 인쇄  v" + ver
                 + "\n삼성 ProXpress M4030ND 기종을 안드로이드 기기에 OTG로 직접 연결해 인쇄하는 개인 제작 비공식 앱입니다."));
+        col.addView(infoCard("최근 업데이트", NOTES));
         col.addView(infoCard("사용 방법", "1. 프린터 케이블 끝에 OTG 젠더를 끼우고 휴대폰에 꽂습니다.\n"
                 + "2. 상단의 연결 상태를 눌러 USB 권한을 허용합니다.\n"
                 + "3. PDF를 열고 오른쪽 아래 [인쇄]를 누릅니다.\n"
                 + "4. 미리보기를 보면서 옵션을 고르고 [인쇄]를 누릅니다."));
         LinearLayout lc = infoCard("🧪 실험실 (베타)", "M4030ND 외의 USB 프린터로 인쇄를 시험해 볼 수 있어요. "
                 + "프린터가 알려주는 지원 언어를 보고 PCL 또는 PostScript로 보냅니다.");
-        Button lb = filledButton("실험실 열기", 0xFF6A1B9A);
-        lb.setOnClickListener(v -> showLabs());
+        Button lb = filledButton("프린터 선택 열기", 0xFF6A1B9A);
+        lb.setOnClickListener(v -> showPrinterPicker());
         lc.addView(lb);
         col.addView(lc);
         col.addView(infoCard("다른 앱에서 인쇄하기 (HWP · Word · PPT · Excel)", OFFICE_HOWTO));
@@ -1123,6 +1175,27 @@ public class MainActivity extends Activity {
             + "• 앱은 공식 배포 링크에서만 받으세요. 출처를 알 수 없는 수정본은 설치하지 마세요.\n"
             + "• 대량 인쇄 전에는 미리보기와 1장 시험 인쇄로 먼저 확인하세요.";
 
+    /** 업데이트할 때마다 바꿔 줄 것: 내용이 바뀌면 다음 실행 때 한 번 표시 */
+    private static final String NOTES_ID = "2026-11-28-c";
+    private static final String NOTES_TITLE = "업데이트 내용";
+    private static final String NOTES =
+            "• 도구 모음을 얇게 바꾸고, 스크롤해도 항상 보이게 했어요.\n"
+            + "• 제목 아래에 현재 프린터와 연결 상태가 표시돼요. 누르면 프린터를 바꿀 수 있어요.\n"
+            + "• [🖨 프린터 변경]: M4030ND(기본)와 다른 USB 프린터(🧪 베타) 중에서 고를 수 있어요.\n"
+            + "• 파일을 열지 않아도 [인쇄 옵션]에 들어갈 수 있어요.\n"
+            + "• 업데이트하면 이렇게 바뀐 내용을 한 번 알려 드려요.";
+
+    private void showUpdateNotes() {
+        String ver = "";
+        try { ver = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception ignored) { }
+        new AlertDialog.Builder(this)
+                .setTitle("🎉 " + NOTES_TITLE + (ver.isEmpty() ? "" : "  (v" + ver + ")"))
+                .setMessage(NOTES)
+                .setPositiveButton("확인", null)
+                .setOnDismissListener(d -> prefs().edit().putString("seen_notes", NOTES_ID).apply())
+                .show();
+    }
+
     private void showTermsDialog() {
         ScrollView sv = new ScrollView(this);
         TextView t = label("앱을 사용하기 전에 아래 내용을 확인해 주세요.\n\n" + TERMS + "\n\n[주의사항]\n" + CAUTIONS, 14, C_TEXT, false);
@@ -1133,7 +1206,8 @@ public class MainActivity extends Activity {
                 .setTitle("이용 약관 및 주의사항")
                 .setView(sv)
                 .setCancelable(false)
-                .setPositiveButton("동의하고 시작", (d, w) -> prefs().edit().putBoolean(TERMS_KEY, true).apply())
+                .setPositiveButton("동의하고 시작", (d, w) -> prefs().edit().putBoolean(TERMS_KEY, true)
+                        .putString("seen_notes", NOTES_ID).apply())
                 .setNegativeButton("동의 안 함 (종료)", (d, w) -> finish())
                 .show();
     }
@@ -1283,6 +1357,7 @@ public class MainActivity extends Activity {
 
     private void refreshPrinter() {
         UsbDevice d = UsbPrinter.findPrinter(usbManager);
+        usbInfo = d == null ? "" : String.format(Locale.US, "(USB %04X:%04X)", d.getVendorId(), d.getProductId());
         if (d == null) printerState = 0;
         else if (!usbManager.hasPermission(d)) printerState = 1;
         else {
@@ -1332,15 +1407,15 @@ public class MainActivity extends Activity {
                 : otherPrinterWithoutLabs() ? printerDisplayName() + " · M4030ND가 아니에요. 🧪 실험실에서 시험해 보세요"
                 : printerDisplayName() + (labsOn() ? " · 🧪 " + profile().langName() : "");
 
-        if (statusIcon != null) {
-            statusIcon.setTextColor(color);
-            statusLabel.setText(shortText);
-            statusLabel.setTextColor(color);
+        if (statusChip != null) {
+            statusChip.setText("● " + shortText);
+            statusChip.setTextColor(color);
+            int soft = printerState == 0 ? 0xFFFDECEC : printerState == 1 ? 0xFFFFF4E0 : 0xFFE8F5E9;
+            statusChip.setBackground(round(soft, dp(16), 0));
             // 연결 전에는 [연결 방법]을 주황색으로 강조
-            int g = printerState == 0 ? C_ACCENT : C_TEXT;
-            guideIcon.setTextColor(g);
-            guideLabel.setTextColor(g);
+            guideChip.setTextColor(printerState == 0 ? C_ACCENT : C_TEXT);
         }
+        if (printerSub != null) printerSub.setText(printerSummary());
         if (spDot != null) {
             spDot.setBackground(dot(color));
             spTitle.setText(printerState == 2 ? "프린터 연결됨 · " + printerDisplayName() + (otherPrinterWithoutLabs() ? " (실험실 필요)" : "") : title);
@@ -1353,6 +1428,17 @@ public class MainActivity extends Activity {
             cSub.setText(sub);
             cPerm.setVisibility(printerState == 1 ? View.VISIBLE : View.GONE);
         }
+    }
+
+    /** 제목 줄 아래: 현재 프린터 이름(모르면 USB 연결 정보)과 상태 */
+    private String printerSummary() {
+        String name;
+        if (!deviceId.isEmpty() && !profile().displayName().isEmpty()) name = profile().displayName();
+        else if (printerState != 0 && !usbInfo.isEmpty()) name = (labsOn() ? "USB 프린터 " : "M4030ND? ") + usbInfo;
+        else name = labsOn() ? "다른 USB 프린터" : "Samsung M4030ND";
+        String mode = labsOn() ? " · 🧪 " + profile().langName() : "";
+        String st = printerState == 0 ? "연결 안 됨" : printerState == 1 ? "권한 필요" : "연결됨";
+        return "🖨 " + name + mode + "  ·  " + st + "  ›";
     }
 
     private UsbDevice deviceWithPermission() {
@@ -1516,7 +1602,10 @@ public class MainActivity extends Activity {
         opts.parity = 0;
         opts.copies = 1;
         previewIndex = 0;
+        boolean reopen = printDlg != null && printDlg.isShowing();
+        if (reopen) printDlg.dismiss();
         buildMain();
+        if (reopen) showPrintScreen();
         if (failed) say("일부 파일을 열지 못했어요. 암호가 걸린 PDF는 인쇄할 수 없어요.", C_ERR);
     }
 
