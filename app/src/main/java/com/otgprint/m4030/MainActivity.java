@@ -328,27 +328,67 @@ public class MainActivity extends Activity {
         guideChip = chip("🔌 연결 방법", C_TEXT, 0, v -> showConnectSheet());
         chips.addView(guideChip);
         chips.addView(chip("🖨 프린터 변경", C_TEXT, 0, v -> showPrinterPicker()));
-        android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
+        chips.setPadding(0, 0, dp(28), 0);   // 끝에 여유를 둬서 마지막 칩이 화살표에 가리지 않게
+
+        // 가로 스크롤 + 오른쪽 끝 흐림 + '›' 표시 (더 있다는 것을 알려 줌)
+        final android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
         hs.setHorizontalScrollBarEnabled(false);
+        hs.setOverScrollMode(View.OVER_SCROLL_NEVER);
         hs.addView(chips);
-        tools.addView(hs, new LinearLayout.LayoutParams(0, -2, 1));
-        tools.addView(chip("■ 정지", C_ERR, C_ERR_SOFT, v -> emergencyStop()));
-        if (isWide()) tools.addView(chip("🖨 인쇄", Color.WHITE, C_PRIMARY, v -> startPrint()));
-        else tools.addView(chip("⚙ 인쇄 옵션", Color.WHITE, C_PRIMARY, v -> showPrintScreen()));
-        box.addView(tools, new LinearLayout.LayoutParams(-1, dp(42)));
+        FrameLayout scrollBox = new FrameLayout(this);
+        scrollBox.addView(hs, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER_VERTICAL));
+        final TextView more = label("›", 20, C_PRIMARY, true);
+        more.setGravity(Gravity.CENTER);
+        more.setPadding(dp(14), 0, dp(2), dp(2));
+        more.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, new int[]{0x00FFFFFF, 0xF2FFFFFF, C_BAR}));
+        more.setContentDescription("도구 더 보기");
+        more.setOnClickListener(v -> hs.smoothScrollBy(dp(160), 0));
+        scrollBox.addView(more, new FrameLayout.LayoutParams(dp(34), -1, Gravity.END));
+        final TextView less = label("‹", 20, C_PRIMARY, true);
+        less.setGravity(Gravity.CENTER);
+        less.setPadding(dp(2), 0, dp(14), dp(2));
+        less.setBackground(new GradientDrawable(GradientDrawable.Orientation.RIGHT_LEFT, new int[]{0x00FFFFFF, 0xF2FFFFFF, C_BAR}));
+        less.setOnClickListener(v -> hs.smoothScrollBy(-dp(160), 0));
+        less.setVisibility(View.GONE);
+        scrollBox.addView(less, new FrameLayout.LayoutParams(dp(30), -1, Gravity.START));
+        final Runnable edges = () -> {
+            more.setVisibility(hs.canScrollHorizontally(1) ? View.VISIBLE : View.GONE);
+            less.setVisibility(hs.canScrollHorizontally(-1) ? View.VISIBLE : View.GONE);
+        };
+        hs.getViewTreeObserver().addOnScrollChangedListener(edges::run);
+        hs.addOnLayoutChangeListener((v, a, b, c, d, e, f, g, h) -> edges.run());
+        // 처음 몇 번은 살짝 밀었다 돌아와서 옆으로 넘길 수 있음을 보여 줌
+        int hints = prefs().getInt("toolbar_hint", 0);
+        if (hints < 3) {
+            prefs().edit().putInt("toolbar_hint", hints + 1).apply();
+            ui.postDelayed(() -> { if (hs.canScrollHorizontally(1)) hs.smoothScrollTo(dp(70), 0); }, 900);
+            ui.postDelayed(() -> hs.smoothScrollTo(0, 0), 1600);
+        }
+        tools.addView(scrollBox, new LinearLayout.LayoutParams(0, -2, 1));
+
+        // 오른쪽 고정: 작게
+        TextView stop = chip("■ 정지", C_ERR, C_ERR_SOFT, v -> emergencyStop());
+        stop.setPadding(dp(9), 0, dp(9), 0);
+        tools.addView(stop);
+        TextView opt = isWide() ? chip("🖨 인쇄", Color.WHITE, C_PRIMARY, v -> startPrint())
+                : chip("⚙ 옵션", Color.WHITE, C_PRIMARY, v -> showPrintScreen());
+        opt.setPadding(dp(10), 0, dp(10), 0);
+        opt.setContentDescription("인쇄 옵션");
+        tools.addView(opt);
+        box.addView(tools, new LinearLayout.LayoutParams(-1, dp(40)));
         return box;
     }
 
     /** 얇은 알약 모양 도구 버튼 */
     private TextView chip(String text, int fg, int bg, View.OnClickListener l) {
-        TextView t = label(text, 13, fg, true);
+        TextView t = label(text, 12, fg, true);
         t.setGravity(Gravity.CENTER);
         t.setSingleLine(true);
-        t.setPadding(dp(12), 0, dp(12), 0);
+        t.setPadding(dp(11), 0, dp(11), 0);
         if (bg != 0) t.setBackground(round(bg, dp(16), 0));
         else t.setBackground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x22000000), null, round(Color.WHITE, dp(16), 0)));
         t.setOnClickListener(l);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, dp(32));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, dp(30));
         lp.leftMargin = dp(4);
         t.setLayoutParams(lp);
         return t;
@@ -1176,10 +1216,11 @@ public class MainActivity extends Activity {
             + "• 대량 인쇄 전에는 미리보기와 1장 시험 인쇄로 먼저 확인하세요.";
 
     /** 업데이트할 때마다 바꿔 줄 것: 내용이 바뀌면 다음 실행 때 한 번 표시 */
-    private static final String NOTES_ID = "2026-11-28-c";
+    private static final String NOTES_ID = "2026-11-28-d";
     private static final String NOTES_TITLE = "업데이트 내용";
     private static final String NOTES =
-            "• 도구 모음을 얇게 바꾸고, 스크롤해도 항상 보이게 했어요.\n"
+            "• 도구 모음 버튼을 더 작게 줄이고, 옆으로 밀 수 있는 곳에 ‹ › 표시를 넣었어요.\n"
+            + "• 도구 모음을 얇게 바꾸고, 스크롤해도 항상 보이게 했어요.\n"
             + "• 제목 아래에 현재 프린터와 연결 상태가 표시돼요. 누르면 프린터를 바꿀 수 있어요.\n"
             + "• [🖨 프린터 변경]: M4030ND(기본)와 다른 USB 프린터(🧪 베타) 중에서 고를 수 있어요.\n"
             + "• 파일을 열지 않아도 [인쇄 옵션]에 들어갈 수 있어요.\n"
