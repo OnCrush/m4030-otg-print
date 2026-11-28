@@ -158,7 +158,10 @@ public class MainActivity extends Activity {
         else registerReceiver(usbReceiver, f);
 
         if (!prefs().getBoolean(TERMS_KEY, false)) showTermsDialog();
-        else if (!NOTES_ID.equals(prefs().getString("seen_notes", ""))) showUpdateNotes();
+        else {
+            if (!NOTES_ID.equals(prefs().getString("seen_notes", ""))) showUpdateNotes();
+            askNotificationPermission();
+        }
         handleIntent(getIntent());
     }
 
@@ -671,12 +674,7 @@ public class MainActivity extends Activity {
         rangeErr.setPadding(dp(4), dp(4), 0, 0);
         c.addView(rangeErr);
 
-        c.addView(fieldLabel("양면"));
-        c.addView(segmented(new String[]{"단면", "긴 쪽 넘김", "짧은 쪽 넘김"}, opts.duplex, v -> {
-            opts.duplex = v;
-            applyCollate();
-            onOptionChanged();
-        }));
+        addDuplexOption(c);
         c.addView(fieldLabel("용지"));
         c.addView(segmented(PrintOptions.PAPER_NAMES, opts.paper, v -> { opts.paper = v; onOptionChanged(); }));
         if (labsOn()) {
@@ -795,16 +793,56 @@ public class MainActivity extends Activity {
     }
 
     /** 색상: 컬러 프린터면 선택, 흑백 전용이면 '흑백'으로 잠긴 채 보여줌 */
-    /** 화면에 그려진 색상 옵션이 컬러 가능 상태였는지 (바뀌면 옵션을 다시 그림) */
-    private Boolean shownColorCap = null;
+    /** 화면에 그려진 옵션이 컬러·양면 가능 상태였는지 (바뀌면 옵션을 다시 그림) */
+    private Boolean shownColorCap = null, shownDuplexCap = null;
 
     private void syncColorOption() {
-        boolean now = profile().color;
+        PrinterProfile p = profile();
         rememberColorCap();
-        if (shownColorCap != null && shownColorCap != now && !printing) {
-            shownColorCap = now;
-            ui.post(this::rebuildPrintUi);    // 컬러 프린터로 확인되면 잠금을 풀고, 흑백 프린터면 잠금
+        boolean changed = (shownColorCap != null && shownColorCap != p.color)
+                || (shownDuplexCap != null && shownDuplexCap != p.duplex);
+        if (changed && !printing) {
+            shownColorCap = p.color;
+            shownDuplexCap = p.duplex;
+            ui.post(this::rebuildPrintUi);    // 프린터 확인 결과에 맞게 잠금을 풀거나 잠금
         }
+    }
+
+    /** 양면: 지원하면 선택, 안 되면 '단면'으로 잠긴 채 보여줌 */
+    private void addDuplexOption(LinearLayout c) {
+        PrinterProfile p = profile();
+        shownDuplexCap = p.duplex;
+        if (p.duplex) {
+            c.addView(fieldLabel("양면"));
+            c.addView(segmented(new String[]{"단면", "긴 쪽 넘김", "짧은 쪽 넘김"}, opts.duplex, v -> {
+                opts.duplex = v;
+                applyCollate();
+                onOptionChanged();
+            }));
+            if (p.duplexForced) c.addView(smallLink("직접 '양면 지원'으로 표시했어요 · 해제", v -> setForceDuplex(false)));
+            return;
+        }
+        if (opts.duplex != 0) opts.duplex = 0;
+        c.addView(fieldLabel("양면  ·  이 프린터는 양면 인쇄를 못 하는 것 같아요"));
+        View seg = segmented(new String[]{"단면", "🔒 긴 쪽", "🔒 짧은 쪽"}, 0, v -> { });
+        seg.setAlpha(0.5f);
+        LinearLayout row = (LinearLayout) seg;
+        for (int i = 0; i < row.getChildCount(); i++)
+            row.getChildAt(i).setOnClickListener(v -> toast("양면이 안 되는 프린터라 단면으로만 인쇄돼요"));
+        c.addView(seg);
+        TextView tip = label("손으로 양면: [더 보기]의 '홀수 면만'으로 인쇄 → 종이를 뒤집어 넣고 '짝수 면만'", 12, C_SUB, false);
+        tip.setPadding(dp(2), dp(6), 0, 0);
+        c.addView(tip);
+        if (labsOn() && !deviceId.isEmpty())
+            c.addView(smallLink("양면 되는 프린터인데 막혀 있나요?  양면 지원으로 표시 ›", v -> setForceDuplex(true)));
+    }
+
+    private void setForceDuplex(boolean on) {
+        if (printing) return;
+        prefs().edit().putBoolean(PrinterProfile.forceDuplexKey(deviceId), on).apply();
+        rememberColorCap();
+        rebuildPrintUi();
+        toast(on ? "양면 지원으로 표시했어요. 시험 인쇄로 확인해 보세요." : "자동 감지로 되돌렸어요");
     }
 
     private void toast(String s) { android.widget.Toast.makeText(this, s, android.widget.Toast.LENGTH_SHORT).show(); }
@@ -852,8 +890,10 @@ public class MainActivity extends Activity {
     /** 안드로이드 인쇄 서비스가 쓸 수 있게 이 프린터의 컬러 지원 여부를 저장 */
     private void rememberColorCap() {
         if (usbKey.isEmpty() || printerState != 2 || deviceId.isEmpty()) return;
-        boolean col = profile().color;
-        if (prefs().getBoolean("color_cap:" + usbKey, false) != col) prefs().edit().putBoolean("color_cap:" + usbKey, col).apply();
+        PrinterProfile p = profile();
+        if (prefs().getBoolean("color_cap:" + usbKey, false) != p.color
+                || prefs().getBoolean("duplex_cap:" + usbKey, true) != p.duplex)
+            prefs().edit().putBoolean("color_cap:" + usbKey, p.color).putBoolean("duplex_cap:" + usbKey, p.duplex).apply();
     }
 
     /** 출력 방식 변경 (0 자동, 1 PCL, 2 PS, 3 IPP): 저장된 프린터에도 반영하고 옵션 화면을 다시 그림 */
@@ -975,6 +1015,7 @@ public class MainActivity extends Activity {
 
     private void refreshPreview() {
         PrinterProfile pp = profile();
+        if (!pp.duplex && opts.duplex != 0) opts.duplex = 0;     // 양면 안 되는 프린터: 미리보기·장수도 단면 기준
         // 컬러로 인쇄될 때만 컬러 미리보기, 흑백이면 실제 출력처럼 (IPP 는 회색조, PCL·PS 는 흑백 점)
         opts.previewMode = opts.color && pp.color ? 2 : pp.isIpp() ? 1 : 0;
         try {
@@ -1308,6 +1349,7 @@ public class MainActivity extends Activity {
         sb.append("지원 언어: ").append(p.cmd.isEmpty() ? "(알려주지 않음)" : p.cmd).append('\n');
         sb.append("IPP-over-USB: ").append(ippAvail ? "지원 ✓ (드라이버 없이·컬러)" : "지원 안 함").append('\n');
         sb.append("사용할 방식: ").append(p.langName()).append(p.pjl && !p.isIpp() ? " + PJL" : "");
+        sb.append("\n양면: ").append(p.duplex ? (p.duplexForced ? "지원 (직접 표시함)" : "지원 ✓") : "안 됨 (양면 옵션 잠금)");
         sb.append("\n컬러: ").append(p.color ? (p.colorForced ? "지원 (직접 표시함)" : "지원 ✓") : "흑백 전용 (색상 옵션 잠금)");
         if (ippAvail) {
             if (ippInfo.isEmpty()) {
@@ -1641,7 +1683,7 @@ public class MainActivity extends Activity {
             + "• 선택한 문서: 화면 표시와 인쇄를 위해 기기 안에서만 읽습니다. 다른 앱에서 인쇄할 때 만드는 임시 파일은 인쇄가 끝나면 지웁니다.\n"
             + "• 인쇄 설정: 다음 사용을 위해 기기 안에 저장합니다. 앱을 삭제하면 함께 지워집니다.\n"
             + "• 진단 기록: 앱이 켜져 있는 동안만 메모리에 있고, 앱을 종료하면 사라집니다.\n\n"
-            + "3. 사용하는 권한\n• USB 장치 접근: 연결한 프린터와 통신할 때만 사용합니다.\n\n"
+            + "3. 사용하는 권한\n• USB 장치 접근: 연결한 프린터와 통신할 때만 사용합니다.\n• 알림: 인쇄 진행 상황을 상단 알림에 보여줄 때만 사용합니다 (허용하지 않아도 인쇄는 돼요).\n\n"
             + "4. 문의: " + "github.com/OnCrush/m4030-otg-print";
 
     private static final String LEGAL_NOTICE =
@@ -1663,13 +1705,13 @@ public class MainActivity extends Activity {
             + "• 대량 인쇄 전에는 미리보기와 1장 시험 인쇄로 먼저 확인하세요.";
 
     /** 업데이트할 때마다 바꿔 줄 것: 내용이 바뀌면 다음 실행 때 한 번 표시 */
-    private static final String NOTES_ID = "2026-11-28-l";
+    private static final String NOTES_ID = "2026-11-28-m";
     private static final String NOTES_TITLE = "업데이트 내용";
     private static final String NOTES =
-            "• 미리보기 축소: 위아래 스크롤 모드에서 두 손가락으로 오므리면 작아져요. 한 면 전체가 화면에 들어오는 크기까지만 줄어들어요.\n"
-            + "• 미리보기 각 면 아래에 '3 / 7'처럼 몇 번째 면인지 흐린 글씨로 표시해요.\n"
-            + "• 양면 인쇄면 '3 / 7 · 2장 앞면'처럼 몇 번째 종이의 앞·뒷면인지도 알려줘요.\n"
-            + "• 🧪 컬러 레이저도 PCL·PostScript로 컬러 인쇄, 흑백 프린터는 색상 옵션 잠금 (지난 업데이트)";
+            "• 인쇄 진행 알림: 이 앱이든 다른 앱이든 인쇄하는 동안 상단 알림에 '3 / 10면 보내는 중'과 진행 막대가 떠요. 알림의 [중지]로 멈출 수도 있어요.\n"
+            + "• 안내 애니메이션을 밀면 다음 단계가 옆에서 따라 들어와요 (손가락을 따라 부드럽게 넘어가요).\n"
+            + "• 🧪 양면이 안 되는 프린터는 양면 옵션이 '단면'으로 잠겨요. 손으로 양면 하는 방법도 알려줘요.\n"
+            + "• 미리보기 축소, 면 아래 페이지·앞뒷면 표시 (지난 업데이트)";
 
     private void showUpdateNotes() {
         String ver = "";
@@ -1695,8 +1737,10 @@ public class MainActivity extends Activity {
                 .setTitle("이용 약관 및 주의사항")
                 .setView(sv)
                 .setCancelable(false)
-                .setPositiveButton("동의하고 시작", (d, w) -> prefs().edit().putBoolean(TERMS_KEY, true)
-                        .putString("seen_notes", NOTES_ID).apply())
+                .setPositiveButton("동의하고 시작", (d, w) -> {
+                    prefs().edit().putBoolean(TERMS_KEY, true).putString("seen_notes", NOTES_ID).apply();
+                    askNotificationPermission();
+                })
                 .setNegativeButton("동의 안 함 (종료)", (d, w) -> finish())
                 .show();
     }
@@ -1915,7 +1959,11 @@ public class MainActivity extends Activity {
                 .show();
     }
 
-    private PrinterProfile profile() { return PrinterProfile.resolve(prefs(), deviceId, ippAvail, ippColor); }
+    private PrinterProfile profile() {
+        UsbDevice d = printerState == 2 ? UsbPrinter.findPrinter(usbManager) : null;
+        return PrinterProfile.resolve(prefs(), deviceId, ippAvail, ippColor)
+                .withDuplex(prefs(), deviceId, d == null ? null : PrintRunner.cachedIppDuplex(d));
+    }
     private boolean labsOn() { return prefs().getBoolean(PrinterProfile.PREF_LABS, false); }
 
     /** 연결된 프린터 이름: Device ID → 저장한 이름 → IPP 모델명 → USB 제품명 */
@@ -2210,6 +2258,14 @@ public class MainActivity extends Activity {
     // 인쇄
     // ======================================================================
 
+    /** 안드로이드 13 이상: 인쇄 진행 알림을 띄우려면 허용이 필요 (한 번만 물어봄) */
+    private void askNotificationPermission() {
+        if (Build.VERSION.SDK_INT < 33 || prefs().getBoolean("asked_notify", false)) return;
+        if (checkSelfPermission("android.permission.POST_NOTIFICATIONS") == android.content.pm.PackageManager.PERMISSION_GRANTED) return;
+        prefs().edit().putBoolean("asked_notify", true).apply();
+        requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 77);
+    }
+
     private void startPrint() {
         if (printing) { showProgressWindow(); return; }
         if (pages.isEmpty()) { say("먼저 PDF 파일을 열어 주세요.", C_SUB); return; }
@@ -2237,6 +2293,8 @@ public class MainActivity extends Activity {
         msg = "인쇄 준비 중…";
         msgColor = C_PRIMARY;
         appendLog("인쇄 시작: " + progTotal + "면, " + PrintOptions.PAPER_NAMES[o.paper]);
+        final PrintNotice notice = new PrintNotice(this, printerDisplayName(), "");
+        notice.progress(0, progTotal);
         showProgressWindow();
         applyActions();
 
@@ -2247,6 +2305,7 @@ public class MainActivity extends Activity {
                 PrintRunner.Result r = PrintRunner.run(getContentResolver(), prefs(), usbManager, dev, ps, faces, o,
                         new PrintRunner.Callback() {
                             @Override public void progress(int done, int total) {
+                                notice.progress(done, total);
                                 runOnUiThread(() -> {
                                     progCur = done;
                                     msg = done < total ? "전송 중… " + (done + 1) + " / " + total + "면" : "마무리 중…";
@@ -2254,7 +2313,7 @@ public class MainActivity extends Activity {
                                     applyActions();
                                 });
                             }
-                            @Override public boolean cancelled() { return cancelled; }
+                            @Override public boolean cancelled() { return cancelled || PrintNotice.stopRequested; }
                             @Override public boolean resetAfter() { return resetAfter; }
                         });
                 if (r == PrintRunner.Result.RESET) {
@@ -2280,6 +2339,7 @@ public class MainActivity extends Activity {
             }
             final String r = result;
             final int col = color;
+            notice.finish(col == C_OK, r);
             runOnUiThread(() -> {
                 printing = false;
                 lastResult = r;

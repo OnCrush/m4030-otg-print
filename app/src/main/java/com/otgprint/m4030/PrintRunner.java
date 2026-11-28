@@ -32,6 +32,7 @@ public final class PrintRunner {
         synchronized (LOCK) {
             PrinterProfile profile = profileFor(prefs, um, dev);
             if (o.color && !profile.color) { o = o.copy(); o.color = false; }   // 흑백 전용 프린터는 항상 흑백
+            if (o.duplex != 0 && !profile.duplex) { o = o.copy(); o.duplex = 0; }   // 양면 안 되는 프린터는 단면
             if (profile.isIpp()) return runIpp(cr, um, dev, pages, faces, o, cb);
             Bitmap bmp = null;
             try (UsbPrinter usb = UsbPrinter.open(um, dev);
@@ -81,6 +82,13 @@ public final class PrintRunner {
     /** 장치별 'IPP 로 물어본 컬러 지원 여부' 기억 (장치 경로 → 컬러 여부) */
     private static final java.util.Map<String, Boolean> IPP_COLOR = new java.util.HashMap<>();
 
+    private static final java.util.Map<String, Boolean> IPP_DUPLEX = new java.util.HashMap<>();
+
+    /** IPP 로 물어본 양면 지원 여부 (모르면 null) */
+    public static Boolean cachedIppDuplex(UsbDevice dev) {
+        synchronized (IPP_COLOR) { return dev == null ? null : IPP_DUPLEX.get(dev.getDeviceName()); }
+    }
+
     public static Boolean cachedIppColor(UsbDevice dev) {
         synchronized (IPP_COLOR) { return dev == null ? null : IPP_COLOR.get(dev.getDeviceName()); }
     }
@@ -98,7 +106,9 @@ public final class PrintRunner {
 
     /** 지금 꽂힌 프린터에 맞는 출력 방식 */
     static PrinterProfile profileFor(SharedPreferences prefs, UsbManager um, UsbDevice dev) {
-        return PrinterProfile.resolve(prefs, deviceId(um, dev), IppUsb.supported(dev), ippColor(prefs, um, dev));
+        String id = deviceId(um, dev);
+        return PrinterProfile.resolve(prefs, id, IppUsb.supported(dev), ippColor(prefs, um, dev))
+                .withDuplex(prefs, id, cachedIppDuplex(dev));
     }
 
     /** Device ID 읽기 (실패하면 빈 문자열) */
@@ -131,7 +141,10 @@ public final class PrintRunner {
             try (IppUsb t = IppUsb.open(um, dev)) {
                 IppClient.Response a = new IppClient(t, "localhost", "/ipp/print").getPrinterAttributes();
                 if (!a.ok()) return "IPP 응답 오류 (HTTP " + a.httpStatus + ")";
-                synchronized (IPP_COLOR) { IPP_COLOR.put(dev.getDeviceName(), IppPrint.supportsColor(a)); }
+                synchronized (IPP_COLOR) {
+                    IPP_COLOR.put(dev.getDeviceName(), IppPrint.supportsColor(a));
+                    IPP_DUPLEX.put(dev.getDeviceName(), IppPrint.supportsDuplex(a));
+                }
                 return IppPrint.describe(a);
             } catch (Exception e) {
                 return "IPP 연결 실패: " + e.getMessage();

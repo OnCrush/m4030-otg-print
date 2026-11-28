@@ -32,7 +32,7 @@ public abstract class GuideView extends View {
     // 손으로 넘기기
     private boolean touching, dragging, paused;
     private long frozenT, pausedT;
-    private float downX, downY, dragDx;
+    private float downX, downY;
     private int slop = 16;
 
     protected GuideView(Context c) {
@@ -62,56 +62,93 @@ public abstract class GuideView extends View {
         if (paused) pausedT = t;
     }
 
+    /** 넘기는 중인 위치(px): 음수 = 다음 단계가 오른쪽에서 들어오는 중, 양수 = 이전 단계가 왼쪽에서 */
+    private float offset;
+    private android.animation.ValueAnimator slide;
+    private android.view.VelocityTracker vt;
+
+    /** offset 을 target 까지 부드럽게 옮기고, 한 화면 넘어가면 그 단계로 바꿈 */
+    private void slideTo(float target, final int step) {
+        if (slide != null) slide.cancel();
+        final float W = getWidth();
+        long dur = (long) (180 + 160 * Math.abs(target - offset) / Math.max(1, W));
+        slide = android.animation.ValueAnimator.ofFloat(offset, target);
+        slide.setDuration(dur);
+        slide.setInterpolator(new android.view.animation.DecelerateInterpolator(1.8f));
+        slide.addUpdateListener(a -> { offset = (float) a.getAnimatedValue(); invalidate(); });
+        slide.addListener(new android.animation.AnimatorListenerAdapter() {
+            boolean done;
+            @Override public void onAnimationEnd(android.animation.Animator a) {
+                if (done) return;
+                done = true;
+                long now = SystemClock.uptimeMillis();
+                if (target < 0) goStep(step + 1, now);
+                else if (target > 0) goStep(step - 1, now);
+                else base = now - frozenT;
+                offset = 0;
+                touching = false;
+                invalidate();
+            }
+        });
+        slide.start();
+    }
+
     @Override
     public boolean onTouchEvent(MotionEvent e) {
         long now = SystemClock.uptimeMillis();
         float W = getWidth();
+        if (vt == null) vt = android.view.VelocityTracker.obtain();
+        vt.addMovement(e);
         switch (e.getActionMasked()) {
-            case MotionEvent.ACTION_DOWN:
-                frozenT = currentT(now);
+            case MotionEvent.ACTION_DOWN: {
+                boolean wasSliding = slide != null && slide.isRunning();
+                if (wasSliding) slide.cancel();            // 넘어가는 중에 다시 잡으면 그 자리에서 이어서
+                if (!wasSliding || !touching) frozenT = currentT(now);
                 touching = true;
-                dragging = false;
-                dragDx = 0;
-                downX = e.getX();
+                dragging = wasSliding;
+                downX = e.getX() - offset;
                 downY = e.getY();
                 return true;
+            }
             case MotionEvent.ACTION_MOVE: {
                 float dx = e.getX() - downX, dy = e.getY() - downY;
                 if (!dragging && Math.abs(dx) > slop && Math.abs(dx) > Math.abs(dy)) {
                     dragging = true;
+                    downX += dx > 0 ? slop : -slop;        // 잡는 순간 튀지 않게
                     ViewParent pr = getParent();
                     if (pr != null) pr.requestDisallowInterceptTouchEvent(true);
                 }
-                if (dragging) { dragDx = dx; invalidate(); }
+                if (dragging) { offset = Math.max(-W, Math.min(W, e.getX() - downX)); invalidate(); }
                 return true;
             }
             case MotionEvent.ACTION_UP: {
+                vt.computeCurrentVelocity(1000);
+                float vx = vt.getXVelocity();
+                vt.recycle(); vt = null;
                 int step = (int) (frozenT / stepMs());
-                touching = false;
+                float fast = 600 * getResources().getDisplayMetrics().density;
                 if (dragging) {
-                    if (dragDx < -W * 0.12f) goStep(step + 1, now);
-                    else if (dragDx > W * 0.12f) goStep(step - 1, now);
-                    else base = now - frozenT;
+                    if (offset < -W * 0.25f || (vx < -fast && offset < 0)) slideTo(-W, step);
+                    else if (offset > W * 0.25f || (vx > fast && offset > 0)) slideTo(W, step);
+                    else slideTo(0, step);
                 } else {
                     float x = e.getX();
-                    if (x < W * 0.25f) goStep(step - 1, now);
-                    else if (x > W * 0.75f) goStep(step + 1, now);
+                    if (x < W * 0.25f) slideTo(W, step);
+                    else if (x > W * 0.75f) slideTo(-W, step);
                     else {                       // 가운데 탭: 멈춤 / 다시 재생
+                        touching = false;
                         if (paused) { paused = false; base = now - pausedT; }
                         else { paused = true; pausedT = frozenT; base = now - frozenT; }
                     }
                 }
                 dragging = false;
-                dragDx = 0;
                 invalidate();
                 return true;
             }
             case MotionEvent.ACTION_CANCEL:
-                touching = false;
+                if (vt != null) { vt.recycle(); vt = null; }
                 dragging = false;
-                dragDx = 0;
-                base = now - frozenT;
-                invalidate();
+                slideTo(0, (int) (frozenT / stepMs()));
                 return true;
         }
         return super.onTouchEvent(e);
@@ -147,13 +184,30 @@ public abstract class GuideView extends View {
         p.setShader(new RadialGradient(30 * u, 20 * u, 60 * u, 0x66FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
         rrect(c, 0, 0, 100, H, 4);
 
-        c.save();
-        if (dragDx != 0) c.translate(dragDx * 0.6f, 0);
-        drawScene(c, step, prog, now);
-        c.restore();
-        drawCaption(c, step, prog, H);
+        float W = getWidth();
+        if (offset == 0) {
+            drawScene(c, step, prog, now);
+            drawCaptionText(c, step, H);
+        } else {
+            // 지금 단계와 옆 단계를 나란히 그려서 함께 밀려가게 (옆 단계는 그 단계의 첫 장면)
+            int n = steps();
+            int other = offset < 0 ? (step + 1) % n : (step - 1 + n) % n;
+            drawPanel(c, step, prog, now, H, offset, W);
+            drawPanel(c, other, 0f, now, H, offset < 0 ? offset + W : offset - W, W);
+        }
+        drawProgress(c, step, prog, H);
         drawControls(c, H);
         if (isShown()) postInvalidateOnAnimation();
+    }
+
+    private void drawPanel(Canvas c, int step, float prog, long now, float H, float dx, float W) {
+        if (dx <= -W || dx >= W) return;
+        c.save();
+        c.clipRect(Math.max(0, dx), 0, Math.min(W, dx + W), getHeight());
+        c.translate(dx, 0);
+        drawScene(c, step, prog, now);
+        drawCaptionText(c, step, H);
+        c.restore();
     }
 
     /** 양옆 넘김 표시 + 멈춤 표시 */
@@ -183,8 +237,8 @@ public abstract class GuideView extends View {
         }
     }
 
-    /** 아래쪽 설명 + 단계 진행 막대 */
-    private void drawCaption(Canvas c, int step, float prog, float H) {
+    /** 아래쪽 설명 (장면과 함께 밀려감) */
+    private void drawCaptionText(Canvas c, int step, float H) {
         String[] cap = caption(step);
         float cy = H - 11.5f;
         tx.setTextSize(4.4f * u);
@@ -196,7 +250,10 @@ public abstract class GuideView extends View {
         text(c, String.valueOf(step + 1), bx + 2.5f, cy - 0.2f, 3.2f, Color.WHITE, true, Paint.Align.CENTER);
         text(c, cap[0], bx + 7, cy, 4.4f, 0xFF1C1F24, true, Paint.Align.LEFT);
         text(c, cap[1], 50, cy + 5.2f, 3.1f, 0xFF5B6270, false, Paint.Align.CENTER);
-        // 진행 막대 (단계 수만큼, 현재 단계는 시간에 따라 채워짐)
+    }
+
+    /** 단계 진행 막대 (제자리에 고정, 단계 수만큼, 현재 단계는 시간에 따라 채워짐) */
+    private void drawProgress(Canvas c, int step, float prog, float H) {
         int n = steps();
         float total = 30, gap = 1.6f, w = (total - gap * (n - 1)) / n, x = 50 - total / 2, y = H - 3.2f;
         for (int i = 0; i < n; i++) {

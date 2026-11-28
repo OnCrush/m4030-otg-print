@@ -23,6 +23,8 @@ public final class PrinterProfile {
     public final boolean color;
     /** 사용자가 '컬러 프린터예요'라고 직접 표시했는지 */
     public final boolean colorForced;
+    /** 양면 인쇄 가능 여부 (안 되면 양면 옵션을 '단면'으로 잠금) */
+    public boolean duplex = true, duplexForced = false;
 
     private PrinterProfile(int lang, boolean pjl, String maker, String model, String cmd, String note, boolean ipp,
                            boolean color, boolean colorForced) {
@@ -33,6 +35,27 @@ public final class PrinterProfile {
     /** 사용자 '컬러 지원' 표시를 저장하는 키 (모델별) */
     public static String forceColorKey(String deviceId) {
         return "force_color:" + field(deviceId, "MDL", "MODEL").toUpperCase(Locale.ROOT);
+    }
+
+    public static String forceDuplexKey(String deviceId) {
+        return "force_duplex:" + field(deviceId, "MDL", "MODEL").toUpperCase(Locale.ROOT);
+    }
+
+    /** 모델명 끝 글자로 양면 지원 추정 (DN·DW·CDW·ND 처럼 D 가 있으면 양면). 모델명을 모르면 막지 않음 */
+    public static boolean looksDuplex(String deviceId) {
+        String s = (field(deviceId, "MDL", "MODEL") + " " + field(deviceId, "DES", "DESCRIPTION")).toUpperCase(Locale.ROOT);
+        if (field(deviceId, "MDL", "MODEL").trim().isEmpty()) return true;
+        if (s.contains("DUPLEX")) return true;
+        return java.util.regex.Pattern.compile("\\d{3,5}[A-Z]*D[A-Z]*\\b").matcher(s).find();
+    }
+
+    /** 양면 지원 여부 결정 (ippDuplex: IPP 로 물어본 결과, 모르면 null) */
+    public PrinterProfile withDuplex(android.content.SharedPreferences prefs, String deviceId, Boolean ippDuplex) {
+        boolean labs = prefs.getBoolean(PREF_LABS, false);
+        if (!labs) { duplex = true; duplexForced = false; return this; }     // M4030ND: 양면 지원
+        duplexForced = !model.isEmpty() && prefs.getBoolean(forceDuplexKey(deviceId), false);
+        duplex = duplexForced || (ippDuplex != null ? ippDuplex : looksDuplex(deviceId));
+        return this;
     }
 
     /** Device ID 의 모델명·설명·지원 언어로 컬러 프린터인지 추정 */

@@ -59,7 +59,7 @@ public class OtgPrintService extends PrintService {
                 if (Build.VERSION.SDK_INT >= 24) {
                     b.setDescription(present ? "USB OTG로 연결됨" : "프린터를 OTG로 연결해 주세요");
                 }
-                if (withCaps) b.setCapabilities(capabilities(id, present && colorCapable()));
+                if (withCaps) b.setCapabilities(capabilities(id, present && colorCapable(), duplexCapable()));
                 List<PrinterInfo> list = new ArrayList<>();
                 list.add(b.build());
                 addPrinters(list);
@@ -78,7 +78,18 @@ public class OtgPrintService extends PrintService {
                 || p.getBoolean(String.format(java.util.Locale.US, "color_cap:%04x:%04x", d.getVendorId(), d.getProductId()), false);
     }
 
-    private PrinterCapabilitiesInfo capabilities(PrinterId id, boolean color) {
+    /** 양면: M4030ND(기본)는 지원, 실험실 프린터는 앱이 확인해 저장해 둔 값 (모르면 지원으로 둠) */
+    private boolean duplexCapable() {
+        android.content.SharedPreferences p = getSharedPreferences("settings", MODE_PRIVATE);
+        UsbManager um = (UsbManager) getSystemService(USB_SERVICE);
+        UsbDevice d = um == null ? null : UsbPrinter.findPrinter(um);
+        if (d == null || !p.getBoolean(PrinterProfile.PREF_LABS, false)) return true;
+        Boolean ipp = PrintRunner.cachedIppDuplex(d);
+        if (ipp != null) return ipp;
+        return p.getBoolean(String.format(java.util.Locale.US, "duplex_cap:%04x:%04x", d.getVendorId(), d.getProductId()), true);
+    }
+
+    private PrinterCapabilitiesInfo capabilities(PrinterId id, boolean color, boolean duplex) {
         PrinterCapabilitiesInfo.Builder c = new PrinterCapabilitiesInfo.Builder(id)
                 .addMediaSize(PrintAttributes.MediaSize.ISO_A4, true)
                 .addMediaSize(PrintAttributes.MediaSize.JIS_B5, false)
@@ -89,7 +100,7 @@ public class OtgPrintService extends PrintService {
                 .setColorModes(color ? PrintAttributes.COLOR_MODE_MONOCHROME | PrintAttributes.COLOR_MODE_COLOR
                         : PrintAttributes.COLOR_MODE_MONOCHROME, color ? PrintAttributes.COLOR_MODE_COLOR : PrintAttributes.COLOR_MODE_MONOCHROME)
                 .setMinMargins(PrintAttributes.Margins.NO_MARGINS);
-        if (Build.VERSION.SDK_INT >= 23) {
+        if (Build.VERSION.SDK_INT >= 23 && duplex) {
             c.setDuplexModes(PrintAttributes.DUPLEX_MODE_NONE | PrintAttributes.DUPLEX_MODE_LONG_EDGE
                     | PrintAttributes.DUPLEX_MODE_SHORT_EDGE, PrintAttributes.DUPLEX_MODE_NONE);
         }
@@ -125,6 +136,10 @@ public class OtgPrintService extends PrintService {
         cancels.put(job.getId(), cancel);
         final File spool = new File(getCacheDir(), "spool_" + System.currentTimeMillis() + ".pdf");
 
+        String pn = null;
+        try { pn = dev.getProductName(); } catch (Exception ignored) { }
+        final PrintNotice notice = new PrintNotice(this, pn, "다른 앱");
+        notice.progress(0, 0);
         new Thread(() -> {
             String error = null;
             PrintRunner.Result result = PrintRunner.Result.DONE;
@@ -149,6 +164,7 @@ public class OtgPrintService extends PrintService {
                 List<int[]> faces = SheetRenderer.buildSheets(sel, o);
                 result = PrintRunner.run(getContentResolver(), getSharedPreferences("settings", MODE_PRIVATE), um, dev, pages, faces, o, new PrintRunner.Callback() {
                     @Override public void progress(int done, int total) {
+                        notice.progress(done, total);
                         if (Build.VERSION.SDK_INT >= 24 && total > 0) {
                             main.post(() -> {
                                 if (job.isStarted()) {
@@ -158,7 +174,7 @@ public class OtgPrintService extends PrintService {
                             });
                         }
                     }
-                    @Override public boolean cancelled() { return cancel[0]; }
+                    @Override public boolean cancelled() { return cancel[0] || PrintNotice.stopRequested; }
                     @Override public boolean resetAfter() { return false; }
                 });
             } catch (Throwable e) {
@@ -169,6 +185,9 @@ public class OtgPrintService extends PrintService {
             }
             final String err = error;
             final PrintRunner.Result res = result;
+            if (err != null) notice.finish(false, "오류: " + err);
+            else if (res != PrintRunner.Result.DONE) notice.finish(false, "인쇄를 중지했어요. 이미 보낸 면은 인쇄돼요.");
+            else notice.finish(true, "프린터에서 출력물을 확인하세요.");
             main.post(() -> {
                 cancels.remove(job.getId());
                 if (job.isCompleted() || job.isCancelled() || job.isFailed()) return;

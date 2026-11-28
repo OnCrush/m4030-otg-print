@@ -43,6 +43,12 @@ public final class IppPrint {
         return sb.toString();
     }
 
+    /** sides-supported 에 양면이 있는지 (목록이 없으면 모름 → null) */
+    static Boolean supportsDuplex(IppClient.Response a) {
+        if (a.get("sides-supported").isEmpty()) return null;
+        return a.has("sides-supported", "two-sided-long-edge") || a.has("sides-supported", "two-sided-short-edge");
+    }
+
     static boolean supportsColor(IppClient.Response a) {
         List<Object> c = a.get("color-supported");
         return (!c.isEmpty() && Boolean.TRUE.equals(c.get(0))) || a.has("pwg-raster-document-type-supported", "srgb_8");

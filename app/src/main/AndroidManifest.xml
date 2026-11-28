@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-feature android:name="android.hardware.usb.host" android:required="true" />
+    <!-- 인쇄 진행 알림 (안드로이드 13 이상은 사용자 허용 필요) -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <application
         android:label="OTG 인쇄"
         android:icon="@drawable/ic_launcher"
@@ -41,6 +43,7 @@
                 <data android:mimeType="application/pdf" />
             </intent-filter>
         </activity>
+        <receiver android:name=".PrintNotice$StopReceiver" android:exported="false" />
         <!-- 안드로이드 기본 인쇄 서비스 (다른 앱의 [인쇄] 메뉴에 프린터로 표시) -->
         <service
             android:name=".OtgPrintService"
