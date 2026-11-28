@@ -40,5 +40,18 @@
                 <data android:mimeType="application/pdf" />
             </intent-filter>
         </activity>
+        <!-- 안드로이드 기본 인쇄 서비스 (다른 앱의 [인쇄] 메뉴에 프린터로 표시) -->
+        <service
+            android:name=".OtgPrintService"
+            android:exported="true"
+            android:label="OTG 인쇄 (M4030ND)"
+            android:permission="android.permission.BIND_PRINT_SERVICE">
+            <intent-filter>
+                <action android:name="android.printservice.PrintService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.printservice"
+                android:resource="@xml/printservice" />
+        </service>
     </application>
 </manifest>

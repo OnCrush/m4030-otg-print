@@ -80,7 +80,6 @@ public class MainActivity extends Activity {
     private String msg = "";
     private int msgColor = C_SUB;
     private int progCur = 0, progTotal = 0;
-    private volatile int sentCount = 0;
     private int previewIndex = 0;
     private boolean advancedShown, barShown = true;
     private final StringBuilder logBuf = new StringBuilder();
@@ -92,8 +91,16 @@ public class MainActivity extends Activity {
     // ================= 메인 화면 뷰 =================
     private DocumentView docView;
     private LinearLayout topBar;
-    private View chipDot;
-    private TextView chipText, pageInd, fab;
+    private TextView statusIcon, statusLabel, guideIcon, guideLabel, pageInd, fab;
+
+    // ================= 인쇄 진행 창 =================
+    private Dialog progDlg;
+    private TextView pdTitle, pdText, pdIcon;
+    private ProgressBar pdBar;
+    private LinearLayout pdRunButtons;
+    private Button pdClose;
+    private String lastResult = "";
+    private int lastResultColor = C_OK;
 
     // ================= 인쇄 화면 뷰 =================
     private Dialog printDlg;
@@ -204,7 +211,7 @@ public class MainActivity extends Activity {
             root.addView(emptyState(), new FrameLayout.LayoutParams(-1, -1));
         } else {
             docView = new DocumentView(this, viewerEngine);
-            docView.setInsets(dp(60), dp(96));
+            docView.setInsets(dp(110), dp(96));
             docView.setPages(aspects);
             docView.setListener(new DocumentView.Listener() {
                 @Override public void onScrolled(float dy, float y) {
@@ -224,7 +231,7 @@ public class MainActivity extends Activity {
 
         // 상단 바: 화면 폭 전체, 칸 구분 없는 한 줄 (스크롤하면 숨김)
         topBar = buildTopBar();
-        root.addView(topBar, new FrameLayout.LayoutParams(-1, dp(56), Gravity.TOP));
+        root.addView(topBar, new FrameLayout.LayoutParams(-1, -2, Gravity.TOP));
         barShown = true;
 
         pageInd = label("", 13, Color.WHITE, true);
@@ -241,7 +248,7 @@ public class MainActivity extends Activity {
         fab.setPadding(dp(24), 0, dp(26), 0);
         fab.setBackground(round(C_PRIMARY, dp(28), 0));
         fab.setElevation(dp(6));
-        fab.setOnClickListener(v -> showPrintScreen());
+        fab.setOnClickListener(v -> { if (printing) showProgressWindow(); else showPrintScreen(); });
         FrameLayout.LayoutParams flp = new FrameLayout.LayoutParams(-2, dp(56), Gravity.BOTTOM | Gravity.END);
         flp.setMargins(0, 0, dp(18), dp(22));
         root.addView(fab, flp);
@@ -258,56 +265,75 @@ public class MainActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Color.WHITE);
         topBar = buildTopBar();
-        root.addView(topBar, new LinearLayout.LayoutParams(-1, dp(56)));
+        root.addView(topBar, new LinearLayout.LayoutParams(-1, -2));
         root.addView(buildPanel(true), new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
         applyPrinterState();
         refreshPreview();
     }
 
+    /** 상단: 1줄 제목 바(앱 이름 · 파일 이름 · ⓘ) + 2줄 도구 모음 */
     private LinearLayout buildTopBar() {
-        LinearLayout bar = new LinearLayout(this);
-        bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setPadding(dp(8), 0, dp(8), 0);
-        bar.setBackgroundColor(C_BAR);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackgroundColor(C_BAR);
+        box.setElevation(dp(2));
 
-        TextView open = label("📂  PDF 열기", 15, C_PRIMARY, true);
-        open.setGravity(Gravity.CENTER_VERTICAL);
-        open.setPadding(dp(8), 0, dp(10), 0);
-        open.setContentDescription("PDF 파일 열기");
-        open.setOnClickListener(v -> { if (!printing) pickFiles(); });
-        bar.addView(open, new LinearLayout.LayoutParams(-2, -1));
-
-        TextView title = label(pages.isEmpty() ? "" : docTitle, 14, C_SUB, false);
-        title.setSingleLine(true);
-        title.setEllipsize(TextUtils.TruncateAt.MIDDLE);
-        title.setPadding(dp(2), 0, dp(8), 0);
-        bar.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-
-        LinearLayout status = new LinearLayout(this);
-        status.setGravity(Gravity.CENTER_VERTICAL);
-        status.setPadding(dp(8), 0, dp(8), 0);
-        chipDot = new View(this);
-        status.addView(chipDot, new LinearLayout.LayoutParams(dp(8), dp(8)));
-        chipText = label("", 13, C_TEXT, true);
-        chipText.setPadding(dp(6), 0, 0, 0);
-        status.addView(chipText);
-        status.setContentDescription("프린터 연결 상태. 누르면 연결 방법");
-        status.setOnClickListener(v -> showConnectSheet());
-        bar.addView(status, new LinearLayout.LayoutParams(-2, -1));
-
-        TextView stop = label("■ 정지", 13, C_ERR, true);
-        stop.setGravity(Gravity.CENTER);
-        stop.setPadding(dp(8), 0, dp(8), 0);
-        stop.setContentDescription("긴급 정지: 인쇄 전송을 멈추고 프린터를 초기화");
-        stop.setOnClickListener(v -> emergencyStop());
-        bar.addView(stop, new LinearLayout.LayoutParams(-2, -1));
-
+        // 제목 바
+        LinearLayout title = new LinearLayout(this);
+        title.setGravity(Gravity.CENTER_VERTICAL);
+        title.setPadding(dp(16), 0, dp(4), 0);
+        TextView app = label("OTG 인쇄", 18, C_TEXT, true);
+        title.addView(app);
+        TextView file = label(pages.isEmpty() ? "" : "  ·  " + docTitle, 14, C_SUB, false);
+        file.setSingleLine(true);
+        file.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        title.addView(file, new LinearLayout.LayoutParams(0, -2, 1));
         TextView info = iconButton("ⓘ", "정보 및 이용 약관");
         info.setTextColor(C_SUB);
         info.setOnClickListener(v -> showInfo());
-        bar.addView(info, new LinearLayout.LayoutParams(dp(40), -1));
-        return bar;
+        title.addView(info, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        box.addView(title, new LinearLayout.LayoutParams(-1, dp(50)));
+
+        // 도구 모음 (아이콘 + 글자)
+        LinearLayout tools = new LinearLayout(this);
+        tools.setGravity(Gravity.CENTER_VERTICAL);
+        tools.setPadding(dp(4), 0, dp(4), dp(2));
+        tools.addView(toolItem("📂", "파일 열기", C_PRIMARY, v -> { if (!printing) pickFiles(); }), toolLp());
+        LinearLayout st = toolItem("●", "", C_TEXT, v -> {
+            if (printerState == 1) deviceWithPermission(); else showConnectSheet();
+        });
+        statusIcon = (TextView) st.getChildAt(0);
+        statusLabel = (TextView) st.getChildAt(1);
+        tools.addView(st, toolLp());
+        LinearLayout gd = toolItem("🔌", "연결 방법", C_TEXT, v -> showConnectSheet());
+        guideIcon = (TextView) gd.getChildAt(0);
+        guideLabel = (TextView) gd.getChildAt(1);
+        tools.addView(gd, toolLp());
+        tools.addView(toolItem("■", "긴급 정지", C_ERR, v -> emergencyStop()), toolLp());
+        if (isWide()) tools.addView(toolItem("🖨", "인쇄", C_PRIMARY, v -> startPrint()), toolLp());
+        else tools.addView(toolItem("⚙", "인쇄 옵션", C_PRIMARY, v -> showPrintScreen()), toolLp());
+        box.addView(tools, new LinearLayout.LayoutParams(-1, dp(56)));
+        return box;
+    }
+
+    private LinearLayout.LayoutParams toolLp() { return new LinearLayout.LayoutParams(0, -1, 1); }
+
+    private LinearLayout toolItem(String icon, String text, int color, View.OnClickListener l) {
+        LinearLayout it = new LinearLayout(this);
+        it.setOrientation(LinearLayout.VERTICAL);
+        it.setGravity(Gravity.CENTER);
+        TextView ic = label(icon, 18, color, false);
+        ic.setGravity(Gravity.CENTER);
+        TextView tx = label(text, 11, color, true);
+        tx.setGravity(Gravity.CENTER);
+        tx.setSingleLine(true);
+        it.addView(ic);
+        it.addView(tx);
+        it.setContentDescription(text);
+        it.setOnClickListener(l);
+        it.setBackground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x22000000), null, round(Color.WHITE, dp(12), 0)));
+        return it;
     }
 
     private void showBar(boolean show) {
@@ -344,6 +370,12 @@ public class MainActivity extends Activity {
         guide.setPadding(dp(12), dp(14), dp(12), 0);
         guide.setOnClickListener(v -> showConnectSheet());
         box.addView(guide);
+        TextView office = label("HWP · Word · PPT · Excel 인쇄 방법", 14, C_PRIMARY, true);
+        office.setGravity(Gravity.CENTER);
+        office.setMinHeight(dp(48));
+        office.setPadding(dp(12), dp(4), dp(12), 0);
+        office.setOnClickListener(v -> showOfficeGuide(null));
+        box.addView(office);
         return box;
     }
 
@@ -686,6 +718,7 @@ public class MainActivity extends Activity {
     /** 인쇄 화면 아래 영역 + 떠 있는 버튼 갱신 (UI 스레드) */
     private void applyActions() {
         applyFab();
+        applyProgressWindow();
         if (printBtn == null) return;
         printBtn.setVisibility(printing ? View.GONE : View.VISIBLE);
         cancelBtn.setVisibility(printing ? View.VISIBLE : View.GONE);
@@ -821,6 +854,38 @@ public class MainActivity extends Activity {
         applyPrinterState();
     }
 
+    /** HWP·Word·PPT·Excel 등은 해당 앱에서 안드로이드 인쇄 → 이 프린터 선택 */
+    private void showOfficeGuide(List<String> names) {
+        StringBuilder sb = new StringBuilder();
+        if (names != null && !names.isEmpty()) {
+            sb.append("이 앱에서 직접 열 수 없는 형식이에요:\n");
+            for (String n : names) sb.append("• ").append(n).append('\n');
+            sb.append('\n');
+        }
+        sb.append(OFFICE_HOWTO);
+        new AlertDialog.Builder(this)
+                .setTitle("HWP · Word · PPT · Excel 인쇄하기")
+                .setMessage(sb.toString())
+                .setPositiveButton("확인", null)
+                .setNeutralButton("인쇄 서비스 설정", (d, w) -> openPrintSettings())
+                .show();
+    }
+
+    private static final String OFFICE_HOWTO =
+            "이 앱은 안드로이드 기본 인쇄 서비스로도 동작해요.\n\n"
+            + "1. 한컴오피스, MS Office, 폴라리스 오피스, 구글 문서 등에서 파일을 엽니다.\n"
+            + "2. 메뉴에서 [인쇄]를 누릅니다.\n"
+            + "3. 프린터 목록에서 'Samsung M4030ND (OTG)'를 고르고 인쇄합니다.\n\n"
+            + "목록에 프린터가 없으면 [인쇄 서비스 설정]에서 'OTG 인쇄 (M4030ND)'를 켜 주세요.";
+
+    private void openPrintSettings() {
+        try {
+            startActivity(new Intent(android.provider.Settings.ACTION_PRINT_SETTINGS));
+        } catch (Exception e) {
+            say("설정 > 연결 > 인쇄에서 'OTG 인쇄'를 켜 주세요.", C_WARN);
+        }
+    }
+
     // ======================================================================
     // 정보 · 약관
     // ======================================================================
@@ -855,6 +920,10 @@ public class MainActivity extends Activity {
                 + "2. 상단의 연결 상태를 눌러 USB 권한을 허용합니다.\n"
                 + "3. PDF를 열고 오른쪽 아래 [인쇄]를 누릅니다.\n"
                 + "4. 미리보기를 보면서 옵션을 고르고 [인쇄]를 누릅니다."));
+        col.addView(infoCard("다른 앱에서 인쇄하기 (HWP · Word · PPT · Excel)", OFFICE_HOWTO));
+        Button ps = filledButton("인쇄 서비스 설정 열기", C_PRIMARY);
+        ps.setOnClickListener(v -> openPrintSettings());
+        col.addView(ps);
         col.addView(infoCard("지원 환경", "• 기기: 안드로이드 7.0 이상, OTG 지원 휴대폰·태블릿 (아이폰·아이패드 미지원)\n"
                 + "• 프린터: 삼성 ProXpress M4030ND\n• 파일: PDF\n• 용지: A4 · B5 · A5 · Letter · Legal, 흑백 300dpi"));
         col.addView(infoCard("문제 해결",
@@ -1099,9 +1168,14 @@ public class MainActivity extends Activity {
         String title = printerState == 0 ? "프린터가 연결되지 않았어요" : printerState == 1 ? "프린터 감지됨 · 권한 필요" : "프린터 연결됨";
         String sub = printerState == 0 ? "아래 순서대로 연결해 주세요" : printerState == 1 ? "[USB 권한 허용]을 눌러 주세요" : printerName;
 
-        if (chipDot != null) {
-            chipDot.setBackground(dot(color));
-            chipText.setText(shortText);
+        if (statusIcon != null) {
+            statusIcon.setTextColor(color);
+            statusLabel.setText(shortText);
+            statusLabel.setTextColor(color);
+            // 연결 전에는 [연결 방법]을 주황색으로 강조
+            int g = printerState == 0 ? C_ACCENT : C_TEXT;
+            guideIcon.setTextColor(g);
+            guideLabel.setTextColor(g);
         }
         if (spDot != null) {
             spDot.setBackground(dot(color));
@@ -1136,7 +1210,11 @@ public class MainActivity extends Activity {
         if (printing) {
             cancelled = true;
             resetAfter = true;
-            say("긴급 정지: 전송을 멈추고 프린터를 초기화하는 중…", C_ERR);
+            msg = "긴급 정지: 전송을 멈추고 프린터를 초기화하는 중…";
+            msgColor = C_ERR;
+            appendLog(msg);
+            showProgressWindow();
+            applyActions();
             return;
         }
         UsbDevice dev = deviceWithPermission();
@@ -1159,7 +1237,12 @@ public class MainActivity extends Activity {
         Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType("*/*");
-        i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/pdf", "image/*"});
+        i.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/pdf", "image/*",
+                "application/x-hwp", "application/haansofthwp", "application/vnd.hancom.hwp", "application/vnd.hancom.hwpx",
+                "application/msword", "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                "application/vnd.ms-powerpoint", "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                "application/vnd.ms-excel", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                "application/octet-stream"});
         i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         startActivityForResult(i, REQ_PICK);
     }
@@ -1209,7 +1292,27 @@ public class MainActivity extends Activity {
         return s != null ? s : "파일";
     }
 
-    private void loadUris(List<Uri> uris) {
+    private static boolean isOffice(String name, String type) {
+        String n = name.toLowerCase(Locale.ROOT);
+        return n.endsWith(".hwp") || n.endsWith(".hwpx") || n.endsWith(".doc") || n.endsWith(".docx")
+                || n.endsWith(".ppt") || n.endsWith(".pptx") || n.endsWith(".xls") || n.endsWith(".xlsx")
+                || (type != null && (type.contains("hwp") || type.contains("msword") || type.contains("officedocument")
+                || type.contains("powerpoint") || type.contains("excel")));
+    }
+
+    private void loadUris(List<Uri> all) {
+        ContentResolver cr0 = getContentResolver();
+        List<Uri> uris = new ArrayList<>();
+        List<String> office = new ArrayList<>();
+        for (Uri u : all) {
+            String name = displayName(u), type = cr0.getType(u);
+            boolean supported = name.toLowerCase(Locale.ROOT).endsWith(".pdf") || (type != null && (type.contains("pdf") || type.startsWith("image/")));
+            if (!supported && isOffice(name, type)) office.add(name);
+            else if (supported) uris.add(u);
+            else office.add(name);
+        }
+        if (!office.isEmpty()) showOfficeGuide(office);
+        if (uris.isEmpty()) return;    // 지원 형식이 없으면 지금 문서를 그대로 둠
         pages.clear();
         aspects.clear();
         ContentResolver cr = getContentResolver();
@@ -1258,7 +1361,8 @@ public class MainActivity extends Activity {
     // ======================================================================
 
     private void startPrint() {
-        if (printing || pages.isEmpty()) return;
+        if (printing) { showProgressWindow(); return; }
+        if (pages.isEmpty()) { say("먼저 PDF 파일을 열어 주세요.", C_SUB); return; }
         if (sheets.isEmpty()) { say("인쇄할 면이 없어요.", C_ERR); return; }
         final UsbDevice dev = deviceWithPermission();
         if (dev == null) return;
@@ -1271,54 +1375,45 @@ public class MainActivity extends Activity {
         cancelled = false;
         resetAfter = false;
         progCur = 0;
-        sentCount = 0;
         progTotal = faces.size() * o.copies;
+        lastResult = "";
         previewEngine.setPaused(true);
         previewEngine.trimMemory();
         viewerEngine.setPaused(true);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        say("인쇄 준비 중…", C_PRIMARY);
+        // 휴대폰 인쇄 옵션 화면은 닫고 진행 창으로 전환
+        if (printDlg != null) printDlg.dismiss();
+        msg = "인쇄 준비 중…";
+        msgColor = C_PRIMARY;
+        appendLog("인쇄 시작: " + progTotal + "면, " + PrintOptions.PAPER_NAMES[o.paper]);
+        showProgressWindow();
+        applyActions();
 
         new Thread(() -> {
-            Bitmap bmp = null;
             String result;
             int color;
-            try (UsbPrinter usb = UsbPrinter.open(usbManager, dev);
-                 SheetRenderer sr = new SheetRenderer(getContentResolver())) {
-                PclWriter pcl = new PclWriter(usb);
-                bmp = Bitmap.createBitmap(o.printW(), o.printH(), Bitmap.Config.ARGB_8888);
-                pcl.beginJob(o.paperCode(), o.duplex);
-                if (o.effectiveCollate()) {
-                    outer:
-                    for (int c = 0; c < o.copies; c++) {
-                        for (int[] f : faces) {
-                            if (cancelled) break outer;
-                            sr.renderSheet(ps, f, o, bmp);
-                            sendRendered(pcl, o, bmp);
-                        }
-                        if (o.duplex != 0 && faces.size() % 2 == 1 && c < o.copies - 1) pcl.blankPage();
-                    }
-                } else {
-                    outer:
-                    for (int[] f : faces) {
-                        if (cancelled) break;
-                        sr.renderSheet(ps, f, o, bmp);
-                        for (int c = 0; c < o.copies; c++) {
-                            if (cancelled) break outer;
-                            sendRendered(pcl, o, bmp);
-                        }
-                    }
-                }
-                pcl.endJob();
-                if (resetAfter) {
-                    pcl.sendReset();
+            try {
+                PrintRunner.Result r = PrintRunner.run(getContentResolver(), usbManager, dev, ps, faces, o,
+                        new PrintRunner.Callback() {
+                            @Override public void progress(int done, int total) {
+                                runOnUiThread(() -> {
+                                    progCur = done;
+                                    msg = done < total ? "전송 중… " + (done + 1) + " / " + total + "면" : "마무리 중…";
+                                    msgColor = C_PRIMARY;
+                                    applyActions();
+                                });
+                            }
+                            @Override public boolean cancelled() { return cancelled; }
+                            @Override public boolean resetAfter() { return resetAfter; }
+                        });
+                if (r == PrintRunner.Result.RESET) {
                     result = "긴급 정지 완료. 남은 장이 나오면 프린터의 취소(X) 버튼을 길게 누르세요.";
                     color = C_ERR;
-                } else if (cancelled) {
+                } else if (r == PrintRunner.Result.CANCELLED) {
                     result = "인쇄를 중지했어요. 이미 보낸 면은 인쇄돼요.";
                     color = C_WARN;
                 } else {
-                    result = "✔ 전송 완료! 프린터에서 출력물을 확인하세요.";
+                    result = "전송 완료! 프린터에서 출력물을 확인하세요.";
                     color = C_OK;
                 }
             } catch (Exception e) {
@@ -1327,31 +1422,137 @@ public class MainActivity extends Activity {
             } catch (OutOfMemoryError e) {
                 result = "메모리가 부족해요. 다른 앱을 종료하고 다시 시도하세요.";
                 color = C_ERR;
-            } finally {
-                if (bmp != null) bmp.recycle();
             }
             final String r = result;
             final int col = color;
             runOnUiThread(() -> {
                 printing = false;
+                lastResult = r;
+                lastResultColor = col;
                 previewEngine.setPaused(false);
                 viewerEngine.setPaused(false);
                 getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                say(r, col);
+                msg = r;
+                msgColor = col;
+                appendLog(r);
+                applyActions();
                 if (pager != null) pager.invalidate();
                 if (docView != null) docView.invalidate();
             });
         }).start();
     }
 
-    private void sendRendered(PclWriter pcl, PrintOptions o, Bitmap bmp) throws Exception {
-        final int now = ++sentCount;
-        runOnUiThread(() -> {
-            msg = "전송 중… " + now + " / " + progTotal + "면";
-            msgColor = C_PRIMARY;
+    // ======================================================================
+    // 인쇄 진행 창
+    // ======================================================================
+
+    private void showProgressWindow() {
+        if (progDlg != null && progDlg.isShowing()) return;
+        final Dialog dlg = new Dialog(this);
+        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        dlg.setCancelable(false);
+        progDlg = dlg;
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(24), dp(22), dp(24), dp(20));
+        box.setBackground(round(Color.WHITE, dp(24), 0));
+
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        pdIcon = label("🖨", 26, C_TEXT, false);
+        head.addView(pdIcon);
+        LinearLayout tx = new LinearLayout(this);
+        tx.setOrientation(LinearLayout.VERTICAL);
+        tx.setPadding(dp(14), 0, 0, 0);
+        pdTitle = label("인쇄 중", 19, C_TEXT, true);
+        tx.addView(pdTitle);
+        tx.addView(label(docTitle.isEmpty() ? "문서" : docTitle, 13, C_SUB, false));
+        head.addView(tx, new LinearLayout.LayoutParams(0, -2, 1));
+        box.addView(head);
+
+        pdBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        pdBar.setProgressTintList(ColorStateList.valueOf(C_PRIMARY));
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-1, dp(10));
+        blp.setMargins(0, dp(20), 0, dp(8));
+        box.addView(pdBar, blp);
+        pdText = label("", 15, C_TEXT, false);
+        box.addView(pdText);
+        TextView warn = label("인쇄가 끝날 때까지 케이블과 젠더를 뽑지 마세요.", 12, C_SUB, false);
+        warn.setPadding(0, dp(6), 0, 0);
+        box.addView(warn);
+
+        pdRunButtons = new LinearLayout(this);
+        pdRunButtons.setPadding(0, dp(18), 0, 0);
+        Button stop = baseButton("인쇄 중지");
+        stop.setTextColor(C_TEXT);
+        stop.setBackground(round(C_SEG, dp(14), 0));
+        stop.setOnClickListener(v -> {
+            cancelled = true;
+            msg = "중지하는 중… 지금 보내는 면까지만 인쇄돼요.";
+            msgColor = C_WARN;
             applyActions();
         });
-        pcl.page(bmp, o.photo, o.threshold(), o.gamma(), o.tonerSave, () -> cancelled);
-        runOnUiThread(() -> { progCur = now; applyActions(); });
+        Button emer = baseButton("■  긴급 정지");
+        emer.setTextColor(Color.WHITE);
+        emer.setBackground(round(C_ERR, dp(14), 0));
+        emer.setOnClickListener(v -> emergencyStop());
+        LinearLayout.LayoutParams l1 = new LinearLayout.LayoutParams(0, dp(52), 1);
+        l1.rightMargin = dp(10);
+        pdRunButtons.addView(stop, l1);
+        pdRunButtons.addView(emer, new LinearLayout.LayoutParams(0, dp(52), 1.2f));
+        box.addView(pdRunButtons);
+
+        pdClose = filledButton("확인", C_PRIMARY);
+        pdClose.setOnClickListener(v -> dlg.dismiss());
+        box.addView(pdClose, new LinearLayout.LayoutParams(-1, dp(52)));
+        ((LinearLayout.LayoutParams) pdClose.getLayoutParams()).topMargin = dp(18);
+
+        TextView hide = label("백그라운드에서 계속", 13, C_SUB, true);
+        hide.setGravity(Gravity.CENTER);
+        hide.setMinHeight(dp(44));
+        hide.setPadding(0, dp(8), 0, 0);
+        hide.setOnClickListener(v -> dlg.dismiss());
+        box.addView(hide);
+        pdRunButtons.setTag(hide);
+
+        dlg.setContentView(box);
+        Window w = dlg.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            int width = Math.min(dp(440), (int) (getResources().getDisplayMetrics().widthPixels * 0.92f));
+            w.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        dlg.setOnDismissListener(d -> { if (progDlg == dlg) progDlg = null; });
+        dlg.show();
+        applyProgressWindow();
+    }
+
+    private void applyProgressWindow() {
+        if (progDlg == null) return;
+        View hide = (View) pdRunButtons.getTag();
+        if (printing) {
+            pdIcon.setText("🖨");
+            pdTitle.setText(cancelled ? "멈추는 중…" : "인쇄 중");
+            pdBar.setVisibility(View.VISIBLE);
+            pdBar.setMax(Math.max(1, progTotal));
+            pdBar.setProgress(progCur);
+            pdText.setText(msg.isEmpty() ? "준비 중…" : msg);
+            pdText.setTextColor(msgColor);
+            pdRunButtons.setVisibility(View.VISIBLE);
+            hide.setVisibility(View.VISIBLE);
+            pdClose.setVisibility(View.GONE);
+        } else {
+            boolean ok = lastResultColor == C_OK;
+            pdIcon.setText(ok ? "✅" : lastResultColor == C_ERR ? "⛔" : "⚠️");
+            pdTitle.setText(ok ? "인쇄 완료" : lastResultColor == C_ERR ? "인쇄 중단" : "인쇄 중지됨");
+            pdBar.setVisibility(ok ? View.VISIBLE : View.GONE);
+            pdBar.setProgress(pdBar.getMax());
+            pdText.setText(lastResult);
+            pdText.setTextColor(lastResultColor);
+            pdRunButtons.setVisibility(View.GONE);
+            hide.setVisibility(View.GONE);
+            pdClose.setVisibility(View.VISIBLE);
+        }
     }
 }
