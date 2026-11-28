@@ -12,10 +12,8 @@ import java.nio.charset.StandardCharsets;
  */
 public class PclWriter {
     public static final int DPI = 300;
-    /** A4 인쇄 가능 영역 (300dpi) */
-    public static final int PAGE_W = 2338;
-    public static final int PAGE_H = 3408;
-    private static final int TOP_OFFSET = 50;
+    /** 인쇄 가능 영역의 위쪽 시작 위치 (1/300 인치) */
+    static final int TOP_OFFSET = 50;
     private static final byte ESC = 0x1B;
 
     public interface Cancel { boolean isCancelled(); }
@@ -47,23 +45,27 @@ public class PclWriter {
         if (bufLen > 0) { usb.write(buf, 0, bufLen); bufLen = 0; }
     }
 
-    public void beginJob(boolean duplex) throws IOException {
+    /**
+     * @param paperCode PCL 용지 코드 (A4=26, Letter=2 …)
+     * @param duplexMode 0 = 단면, 1 = 양면(긴 쪽), 2 = 양면(짧은 쪽)
+     */
+    public void beginJob(int paperCode, int duplexMode) throws IOException {
         esc("%-12345X");
         str("@PJL\r\n");
         str("@PJL JOB NAME=\"OTGPrint\"\r\n");
         str("@PJL SET COPIES=1\r\n");
         str("@PJL SET RESOLUTION=" + DPI + "\r\n");
-        str("@PJL SET DUPLEX=" + (duplex ? "ON" : "OFF") + "\r\n");
-        if (duplex) str("@PJL SET BINDING=LONGEDGE\r\n");
+        str("@PJL SET DUPLEX=" + (duplexMode != 0 ? "ON" : "OFF") + "\r\n");
+        if (duplexMode != 0) str("@PJL SET BINDING=" + (duplexMode == 2 ? "SHORTEDGE" : "LONGEDGE") + "\r\n");
         str("@PJL ENTER LANGUAGE=PCL\r\n");
-        esc("E");                 // 리셋
-        esc("&l26A");             // A4
-        esc("&l0O");              // 세로
-        esc("&l1X");              // 1부 (부수는 앱에서 반복 전송)
-        esc("&l" + (duplex ? 1 : 0) + "S"); // 양면(긴쪽) / 단면
-        esc("&l0E");              // 위 여백 0
-        esc("&u" + DPI + "D");    // 단위 1/300 인치
-        esc("*t" + DPI + "R");    // 래스터 해상도
+        esc("E");                          // 리셋
+        esc("&l" + paperCode + "A");       // 용지 크기
+        esc("&l0O");                       // 세로 (가로 내용은 앱에서 회전해서 보냄)
+        esc("&l1X");                       // 1부 (부수는 앱에서 반복 전송)
+        esc("&l" + duplexMode + "S");      // 0 단면 / 1 긴 쪽 / 2 짧은 쪽
+        esc("&l0E");                       // 위 여백 0
+        esc("&u" + DPI + "D");             // 단위 1/300 인치
+        esc("*t" + DPI + "R");             // 래스터 해상도
     }
 
     public void endJob() throws IOException {
@@ -92,13 +94,13 @@ public class PclWriter {
      * @param dither true 면 사진용 오차확산, false 면 문서용 임계값
      * @param threshold 0~255, 이보다 어두우면 검정 (문서 모드)
      */
-    public void page(Bitmap bmp, boolean dither, int threshold, float gamma, Cancel cancel) throws IOException {
+    public void page(Bitmap bmp, boolean dither, int threshold, float gamma, boolean tonerSave, Cancel cancel) throws IOException {
         int w = bmp.getWidth(), h = bmp.getHeight();
         int rowBytes = (w + 7) / 8;
         byte[] row = new byte[rowBytes];
         byte[] packed = new byte[rowBytes + rowBytes / 128 + 4];
         int[] px = new int[w];
-        Mono mono = new Mono(w, dither, threshold, gamma);
+        Mono mono = new Mono(w, dither, threshold, gamma, tonerSave);
 
         esc("*p0x" + TOP_OFFSET + "Y");
         esc("*r" + w + "S");
@@ -126,11 +128,11 @@ public class PclWriter {
     public static final int DEFAULT_LEVEL = 4;
 
     /** 미리보기용: 비트맵을 실제 인쇄될 흑백 점으로 바꾼다 */
-    public static void binarizeInPlace(Bitmap b, boolean dither, int threshold, float gamma) {
+    public static void binarizeInPlace(Bitmap b, boolean dither, int threshold, float gamma, boolean tonerSave) {
         int w = b.getWidth(), h = b.getHeight();
         int[] px = new int[w];
         byte[] row = new byte[(w + 7) / 8];
-        Mono m = new Mono(w, dither, threshold, gamma);
+        Mono m = new Mono(w, dither, threshold, gamma, tonerSave);
         for (int y = 0; y < h; y++) {
             b.getPixels(px, 0, w, 0, y, w, 1);
             m.row(px, row);
@@ -143,13 +145,14 @@ public class PclWriter {
     /** 한 줄씩 회색 → 흑백 비트 변환 (오차확산 상태 유지) */
     static final class Mono {
         private final int w, lo;
-        private final boolean dither;
+        private final boolean dither, tonerSave;
         private int[] err, nextErr;
+        private int y = 0;
         /** 중간 톤 밝기 보정표 (레이저 점 번짐 보정) */
         private final int[] lut = new int[256];
 
-        Mono(int w, boolean dither, int threshold, float gamma) {
-            this.w = w; this.dither = dither;
+        Mono(int w, boolean dither, int threshold, float gamma, boolean tonerSave) {
+            this.w = w; this.dither = dither; this.tonerSave = tonerSave;
             for (int i = 0; i < 256; i++) lut[i] = Math.round(255f * (float) Math.pow(i / 255f, gamma));
             this.lo = dither ? -1 : threshold - 105;
             err = new int[w + 2]; nextErr = new int[w + 2];
@@ -175,6 +178,12 @@ public class PclWriter {
                 nextErr[x + 2] += e;
             }
             int[] t = err; err = nextErr; nextErr = t;
+            if (tonerSave) {
+                // 토너 절약: 체크무늬로 검은 점의 절반만 찍음
+                byte mask = (byte) ((y & 1) == 0 ? 0xAA : 0x55);
+                for (int i = 0; i < row.length; i++) row[i] &= mask;
+            }
+            y++;
         }
     }
 
