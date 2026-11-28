@@ -42,6 +42,11 @@ public class PreviewPager extends View {
     private final android.widget.OverScroller scroller;
     private final android.view.GestureDetector vGestures;
 
+    // 확대 (두 손가락 / 두 번 탭)
+    private static final float MAX_ZOOM = 4f;
+    private float zoom = 1f, panX = 0, panY = 0;
+    private final android.view.ScaleGestureDetector scaler;
+
     private final Paint paper = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint shadow = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint bmpPaint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
@@ -68,20 +73,38 @@ public class PreviewPager extends View {
         vGestures = new android.view.GestureDetector(c, new android.view.GestureDetector.SimpleOnGestureListener() {
             @Override public boolean onDown(MotionEvent e) { scroller.forceFinished(true); return true; }
             @Override public boolean onScroll(MotionEvent e1, MotionEvent e2, float dx, float dy) {
+                if (!vertical && !zoomed()) return false;          // 넘기기 모드 기본 동작은 아래에서
                 ViewParent p = getParent();
                 if (p != null) p.requestDisallowInterceptTouchEvent(true);
-                vScroll = clampV(vScroll + dy);
+                panX = clampPX(panX - dx);
+                if (vertical) vScroll = clampV(vScroll + dy / zoom);
+                else panY = clampPY(panY - dy);
                 invalidate();
                 return true;
             }
             @Override public boolean onFling(MotionEvent e1, MotionEvent e2, float vx, float vy) {
-                scroller.fling(0, (int) vScroll, 0, (int) -vy, 0, 0, 0, (int) maxV());
+                if (!vertical) return false;
+                scroller.fling(0, (int) vScroll, 0, (int) (-vy / zoom), 0, 0, (int) minV(), (int) maxVz());
                 postInvalidateOnAnimation();
                 return true;
             }
-            @Override public boolean onSingleTapUp(MotionEvent e) {
+            @Override public boolean onSingleTapConfirmed(MotionEvent e) {
+                if (!vertical) return false;
                 if (engine.count() == 0 && listener != null) listener.onEmptyTap();
                 else if (listener != null) listener.onTap(index);
+                return true;
+            }
+            @Override public boolean onDoubleTap(MotionEvent e) {
+                if (engine.count() == 0) return false;
+                zoomTo(zoomed() ? 1f : 2.5f, e.getX(), e.getY());
+                return true;
+            }
+        });
+        scaler = new android.view.ScaleGestureDetector(c, new android.view.ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            @Override public boolean onScale(android.view.ScaleGestureDetector d) {
+                ViewParent p = getParent();
+                if (p != null) p.requestDisallowInterceptTouchEvent(true);
+                zoomTo(zoom * d.getScaleFactor(), d.getFocusX(), d.getFocusY());
                 return true;
             }
         });
@@ -99,6 +122,34 @@ public class PreviewPager extends View {
 
     public boolean isVertical() { return vertical; }
 
+    private boolean zoomed() { return zoom > 1.01f; }
+
+    // 화면 x = panX + W/2 + (x - W/2) * zoom  (세로 모드는 y 대신 vScroll 로 이동)
+    private float clampPX(float x) { float m = getWidth() / 2f * (zoom - 1); return Math.max(-m, Math.min(m, x)); }
+    private float clampPY(float y) { float m = getHeight() / 2f * (zoom - 1); return Math.max(-m, Math.min(m, y)); }
+    private float minV() { return -getHeight() / 2f * (1 - 1 / zoom); }
+    private float maxVz() { return maxV() + getHeight() / 2f * (1 - 1 / zoom); }
+
+    /** 손가락 위치(fx, fy)를 기준으로 확대 */
+    private void zoomTo(float z, float fx, float fy) {
+        z = Math.max(1f, Math.min(MAX_ZOOM, z));
+        float W = getWidth(), H = getHeight();
+        float cx = W / 2 + (fx - panX - W / 2) / zoom;          // 손가락 아래 내용의 원래 좌표
+        if (vertical) {
+            float yAbs = H / 2 + (fy - H / 2) / zoom + vScroll;
+            zoom = z;
+            vScroll = yAbs - H / 2 - (fy - H / 2) / zoom;
+            vScroll = Math.max(minV(), Math.min(maxVz(), vScroll));
+        } else {
+            float cy = H / 2 + (fy - panY - H / 2) / zoom;
+            zoom = z;
+            panY = clampPY(fy - H / 2 - (cy - H / 2) * zoom);
+        }
+        panX = clampPX(fx - W / 2 - (cx - W / 2) * zoom);
+        if (!zoomed()) { zoom = 1; panX = panY = 0; if (vertical) vScroll = clampV(vScroll); }
+        invalidate();
+    }
+
     private float vPad() { return dp(20); }
     private float vGap() { return dp(16); }
     private float vPageW() { return Math.min(getWidth() - 2 * vPad(), dp(720)); }
@@ -112,7 +163,7 @@ public class PreviewPager extends View {
     @Override
     public void computeScroll() {
         if (vertical && scroller.computeScrollOffset()) {
-            vScroll = clampV(scroller.getCurrY());
+            vScroll = zoomed() ? Math.max(minV(), Math.min(maxVz(), scroller.getCurrY())) : clampV(scroller.getCurrY());
             postInvalidateOnAnimation();
         }
     }
@@ -143,11 +194,16 @@ public class PreviewPager extends View {
         }
         if (index >= n) index = n - 1;
         if (vertical) { drawVertical(c, n, W, H); return; }
+        c.save();
+        if (zoomed()) { c.translate(panX, panY); c.scale(zoom, zoom, W / 2, H / 2); }
         // 현재 면을 먼저 요청해야 먼저 그려짐
         for (int i : new int[]{index, index + 1, index - 1}) {
             if (i < 0 || i >= n) continue;
+            if (zoomed() && i != index) continue;
             drawSheet(c, i, (i - index) * W + offset, W, H);
         }
+        c.restore();
+        if (zoomed()) drawZoomBadge(c, W);
         // 위치 표시
         String label = (index + 1) + " / " + n;
         text.setTextSize(dp(13));
@@ -161,8 +217,21 @@ public class PreviewPager extends View {
         // 넘김 화살표
         chevron.setColor(dark ? 0xCCFFFFFF : 0x991C1F24);
         float cy = (H - dp(36)) / 2;
-        if (index > 0 && offset == 0) drawChevron(c, dp(16), cy, -1);
-        if (index < n - 1 && offset == 0) drawChevron(c, W - dp(16), cy, 1);
+        if (index > 0 && offset == 0 && !zoomed()) drawChevron(c, dp(16), cy, -1);
+        if (index < n - 1 && offset == 0 && !zoomed()) drawChevron(c, W - dp(16), cy, 1);
+    }
+
+    /** 확대 중 표시 (두 번 탭하면 원래 크기) */
+    private void drawZoomBadge(Canvas c, float W) {
+        String s = Math.round(zoom * 100) + "%  · 두 번 탭: 원래 크기";
+        text.setTextSize(dp(12));
+        text.setFakeBoldText(true);
+        float tw = text.measureText(s) + dp(20);
+        rect.set(dp(10), dp(10), dp(10) + tw, dp(32));
+        pill.setColor(dark ? 0x66FFFFFF : 0xCC1C1F24);
+        c.drawRoundRect(rect, dp(11), dp(11), pill);
+        text.setColor(dark ? Color.BLACK : Color.WHITE);
+        c.drawText(s, rect.centerX(), dp(25.5f), text);
     }
 
     private void drawChevron(Canvas c, float x, float y, int dir) {
@@ -175,6 +244,15 @@ public class PreviewPager extends View {
 
     /** 위아래 스크롤 모드: 면을 세로로 이어서 그림 */
     private void drawVertical(Canvas c, int n, float W, float H) {
+        c.save();
+        if (zoomed()) { c.translate(panX, 0); c.scale(zoom, zoom, W / 2, H / 2); }
+        drawVerticalPages(c, n, W, H);
+        c.restore();
+        drawVerticalOverlay(c, n, W, H);
+        if (zoomed()) drawZoomBadge(c, W);
+    }
+
+    private void drawVerticalPages(Canvas c, int n, float W, float H) {
         float pw = vPageW(), ph = vPageH(), gap = vGap(), left = (W - pw) / 2;
         int center = 0;
         // 보이는 면 중 가운데 것부터 요청
@@ -192,6 +270,9 @@ public class PreviewPager extends View {
             if (i == center) continue;
             drawSheetAt(c, i, left, gap + i * (ph + gap) - vScroll, pw, ph);
         }
+    }
+
+    private void drawVerticalOverlay(Canvas c, int n, float W, float H) {
         String label = (index + 1) + " / " + n;
         text.setTextSize(dp(13));
         text.setFakeBoldText(true);
@@ -266,7 +347,10 @@ public class PreviewPager extends View {
 
     @Override
     public boolean onTouchEvent(MotionEvent e) {
-        if (vertical) { vGestures.onTouchEvent(e); return true; }
+        scaler.onTouchEvent(e);
+        if (scaler.isInProgress()) { dragging = false; offset = 0; return true; }
+        vGestures.onTouchEvent(e);                 // 두 번 탭 확대, 확대 중 이동, 세로 스크롤
+        if (vertical || zoomed()) return true;
         int n = engine.count();
         if (vt == null) vt = VelocityTracker.obtain();
         vt.addMovement(e);
@@ -338,6 +422,7 @@ public class PreviewPager extends View {
                 boolean changed = index != target;
                 index = target;
                 offset = 0;
+                if (changed) { zoom = 1; panX = panY = 0; }
                 engine.setFocus(index);
                 invalidate();
                 if (changed && listener != null) listener.onPageChanged(index);

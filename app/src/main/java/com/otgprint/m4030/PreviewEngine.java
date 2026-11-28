@@ -20,7 +20,8 @@ import java.util.concurrent.Executors;
 public class PreviewEngine {
     public interface Listener { void onPreviewReady(int sheet); }
 
-    private static final int PREVIEW_W = 1000;
+    /** 확대해서 볼 수 있도록 조금 크게 만듦 */
+    private static final int PREVIEW_W = 1400;
 
     private final ContentResolver cr;
     private final Handler main = new Handler(Looper.getMainLooper());

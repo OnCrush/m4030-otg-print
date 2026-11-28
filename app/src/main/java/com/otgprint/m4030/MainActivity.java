@@ -678,6 +678,11 @@ public class MainActivity extends Activity {
         }));
         c.addView(fieldLabel("용지"));
         c.addView(segmented(PrintOptions.PAPER_NAMES, opts.paper, v -> { opts.paper = v; onOptionChanged(); }));
+        if (labsOn()) {
+            // 실험실: 출력 방식을 인쇄 화면에서 바로 바꿀 수 있게
+            c.addView(fieldLabel("출력 방식  🧪   지금: " + profile().langName()));
+            c.addView(segmented(new String[]{"자동", "PCL", "PS", "IPP"}, prefs().getInt(PrinterProfile.PREF_LANG, 0), v -> setOutputMethod(v)));
+        }
         if (profile().isIpp()) {
             c.addView(fieldLabel("색상  🧪"));
             c.addView(segmented(new String[]{"🎨 컬러", "흑백"}, opts.color ? 0 : 1, v -> { opts.color = v == 0; onOptionChanged(); }));
@@ -782,6 +787,33 @@ public class MainActivity extends Activity {
         });
         bar.addView(cancelBtn, new LinearLayout.LayoutParams(-1, dp(54)));
         return bar;
+    }
+
+    /** 출력 방식 변경 (0 자동, 1 PCL, 2 PS, 3 IPP): 저장된 프린터에도 반영하고 옵션 화면을 다시 그림 */
+    private void setOutputMethod(int lang) {
+        prefs().edit().putBoolean(PrinterProfile.PREF_LABS, true).putInt(PrinterProfile.PREF_LANG, lang).apply();
+        if (savedPrinter(usbKey) != null && printerState == 2) saveCurrentPrinter();
+        applyPrinterState();
+        rebuildPrintUi();
+    }
+
+    private void rebuildPrintUi() {
+        if (isWide()) buildMain();
+        else if (printDlg != null && printDlg.isShowing()) { printDlg.dismiss(); showPrintScreen(); }
+        else refreshPreview();
+    }
+
+    /** IPP 인쇄가 실패하면 PCL / PostScript 로 다시 해 볼 수 있게 */
+    private void offerFallback(String error) {
+        if (isFinishing()) return;
+        if (progDlg != null) progDlg.dismiss();
+        new AlertDialog.Builder(this)
+                .setTitle("IPP 인쇄에 실패했어요")
+                .setMessage(error + "\n\n다른 방식으로 다시 인쇄해 볼까요? 레이저 프린터는 PCL, 일부 고급 프린터는 PostScript가 잘 돼요. (흑백)")
+                .setPositiveButton("PCL로 다시 인쇄", (d, w) -> { setOutputMethod(1); startPrint(); })
+                .setNeutralButton("PostScript로", (d, w) -> { setOutputMethod(2); startPrint(); })
+                .setNegativeButton("닫기", null)
+                .show();
     }
 
     private void applyAdvanced() {
@@ -895,6 +927,48 @@ public class MainActivity extends Activity {
     // 연결 시트 (아래에서 올라오는 작은 창)
     // ======================================================================
 
+    /**
+     * 안내 창 공통 틀: 내용이 길면 스크롤되고(가장자리 흐림 + 스크롤 막대 + '아래로 더 있어요' 표시),
+     * footer 버튼은 항상 아래에 고정되어 보인다.
+     */
+    private View stickySheet(final LinearLayout content, View footer, float maxFraction) {
+        LinearLayout outer = new LinearLayout(this);
+        outer.setOrientation(LinearLayout.VERTICAL);
+        outer.setBackground(content.getBackground());
+        content.setBackground(null);
+        content.setPadding(content.getPaddingLeft(), content.getPaddingTop(), content.getPaddingRight(), dp(8));
+        final int maxH = (int) (getResources().getDisplayMetrics().heightPixels * maxFraction) - (footer == null ? 0 : dp(96));
+        final ScrollView sv = new ScrollView(this) {
+            @Override protected void onMeasure(int w, int h) {
+                super.onMeasure(w, View.MeasureSpec.makeMeasureSpec(maxH, View.MeasureSpec.AT_MOST));
+            }
+        };
+        sv.setVerticalFadingEdgeEnabled(true);
+        sv.setFadingEdgeLength(dp(40));
+        sv.setScrollbarFadingEnabled(false);      // 스크롤 막대가 사라지지 않게
+        sv.setVerticalScrollBarEnabled(true);
+        sv.addView(content);
+        outer.addView(sv, new LinearLayout.LayoutParams(-1, -2));
+        final TextView hint = label("⌄  아래로 내리면 더 있어요", 12, C_PRIMARY, true);
+        hint.setGravity(Gravity.CENTER);
+        hint.setPadding(0, dp(4), 0, dp(4));
+        hint.setOnClickListener(v -> sv.smoothScrollBy(0, sv.getHeight() * 2 / 3));
+        hint.setVisibility(View.GONE);
+        outer.addView(hint, new LinearLayout.LayoutParams(-1, -2));
+        final Runnable update = () -> hint.setVisibility(sv.canScrollVertically(1) ? View.VISIBLE : View.GONE);
+        sv.getViewTreeObserver().addOnScrollChangedListener(update::run);
+        sv.addOnLayoutChangeListener((v, a, b, c2, d, e, f, g, h) -> sv.post(update));
+        if (footer != null) {
+            LinearLayout foot = new LinearLayout(this);
+            foot.setOrientation(LinearLayout.VERTICAL);
+            foot.setPadding(dp(20), dp(4), dp(20), dp(16));
+            if (footer.getParent() != null) ((ViewGroup) footer.getParent()).removeView(footer);
+            foot.addView(footer);
+            outer.addView(foot, new LinearLayout.LayoutParams(-1, -2));
+        }
+        return outer;
+    }
+
     private void showConnectSheet() {
         final Dialog dlg = new Dialog(this);
         dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
@@ -948,9 +1022,14 @@ public class MainActivity extends Activity {
         labs.setOnClickListener(v -> showPrinterPicker());
         box.addView(labs);
 
-        ScrollView sv = new ScrollView(this);
-        sv.addView(box);
-        dlg.setContentView(sv);
+        Button closeBtn = baseButton("닫기");
+        closeBtn.setTextColor(C_TEXT);
+        closeBtn.setBackground(round(C_SEG, dp(14), 0));
+        closeBtn.setOnClickListener(v -> dlg.dismiss());
+        closeBtn.setLayoutParams(new LinearLayout.LayoutParams(-1, dp(48)));
+        dlg.setContentView(stickySheet(box, closeBtn, 0.92f));
+
+
         Window w = dlg.getWindow();
         if (w != null) {
             w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
@@ -1096,11 +1175,11 @@ public class MainActivity extends Activity {
         b1.rightMargin = dp(8);
         btns.addView(how, b1);
         btns.addView(close, new LinearLayout.LayoutParams(0, dp(48), 1));
-        box.addView(btns);
+        // (버튼은 아래 고정 영역으로)
 
-        ScrollView sv = new ScrollView(this);
-        sv.addView(box);
-        dlg.setContentView(sv);
+        dlg.setContentView(stickySheet(box, btns, 0.9f));
+
+
         Window w = dlg.getWindow();
         if (w != null) {
             w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
@@ -1245,10 +1324,10 @@ public class MainActivity extends Activity {
         b1.rightMargin = dp(8);
         btns.addView(set, b1);
         btns.addView(ok, new LinearLayout.LayoutParams(0, dp(48), 1));
-        box.addView(btns);
-        ScrollView sv = new ScrollView(this);
-        sv.addView(box);
-        dlg.setContentView(sv);
+        // (버튼은 아래 고정 영역으로)
+        dlg.setContentView(stickySheet(box, btns, 0.9f));
+
+
         Window w = dlg.getWindow();
         if (w != null) {
             w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
@@ -1514,12 +1593,14 @@ public class MainActivity extends Activity {
             + "• 대량 인쇄 전에는 미리보기와 1장 시험 인쇄로 먼저 확인하세요.";
 
     /** 업데이트할 때마다 바꿔 줄 것: 내용이 바뀌면 다음 실행 때 한 번 표시 */
-    private static final String NOTES_ID = "2026-11-28-i";
+    private static final String NOTES_ID = "2026-11-28-j";
     private static final String NOTES_TITLE = "업데이트 내용";
     private static final String NOTES =
-            "• 🎨 컬러 프린터를 꽂으면 실험실 [자동]이 컬러로 인쇄할 수 있는 IPP 방식을 먼저 골라요. 인쇄 옵션에 [컬러 / 흑백]이 자동으로 나타나요. (컬러 레이저 포함)\n"
-            + "• 흑백 프린터와 M4030ND는 지금처럼 PCL로 인쇄해요.\n"
-            + "• 미리보기 위아래 스크롤, 안내 애니메이션 손으로 넘기기·일시정지, 고급 옵션 초기화 수정 (지난 업데이트)";
+            "• 미리보기 확대: 두 손가락으로 벌리거나 두 번 탭하면 확대돼요. 확대 중에는 끌어서 이동, 다시 두 번 탭하면 원래 크기.\n"
+            + "• 🧪 실험실을 켜면 인쇄 옵션에서 [출력 방식: 자동 / PCL / PS / IPP]를 바로 바꿀 수 있어요.\n"
+            + "• IPP 인쇄가 실패하면 'PCL로 다시 인쇄 / PostScript로' 버튼이 떠요.\n"
+            + "• 안내 창의 버튼이 항상 아래에 보이고, 내용이 더 있으면 '⌄ 아래로 내리면 더 있어요'와 스크롤 막대가 표시돼요.\n"
+            + "• 컬러 프린터는 [자동]이 IPP(컬러)를 골라요 (지난 업데이트)";
 
     private void showUpdateNotes() {
         String ver = "";
@@ -1534,6 +1615,9 @@ public class MainActivity extends Activity {
 
     private void showTermsDialog() {
         ScrollView sv = new ScrollView(this);
+        sv.setVerticalFadingEdgeEnabled(true);
+        sv.setFadingEdgeLength(dp(40));
+        sv.setScrollbarFadingEnabled(false);
         TextView t = label("앱을 사용하기 전에 아래 내용을 확인해 주세요.\n\n" + TERMS + "\n\n[주의사항]\n" + CAUTIONS, 14, C_TEXT, false);
         t.setLineSpacing(0, 1.3f);
         t.setPadding(dp(24), dp(8), dp(24), dp(8));
@@ -2066,6 +2150,7 @@ public class MainActivity extends Activity {
         final PrintOptions o = opts.copy();
         final List<int[]> faces = new ArrayList<>(sheets);
         final List<SheetRenderer.PageRef> ps = new ArrayList<>(pages);
+        final boolean wasIpp = profile().isIpp();
 
         printing = true;
         cancelled = false;
@@ -2115,6 +2200,10 @@ public class MainActivity extends Activity {
             } catch (Exception e) {
                 result = "오류: " + e.getMessage() + " — 케이블 연결을 확인하고 다시 시도하세요.";
                 color = C_ERR;
+                if (wasIpp) {
+                    final String err = String.valueOf(e.getMessage());
+                    runOnUiThread(() -> ui.postDelayed(() -> offerFallback(err), 400));
+                }
             } catch (OutOfMemoryError e) {
                 result = "메모리가 부족해요. 다른 앱을 종료하고 다시 시도하세요.";
                 color = C_ERR;
