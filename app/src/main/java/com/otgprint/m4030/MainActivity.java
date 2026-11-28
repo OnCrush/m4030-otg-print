@@ -79,6 +79,7 @@ public class MainActivity extends Activity {
     private String printerName = "";
     private String deviceId = "", deviceIdFor = "", promptedFor = "";
     private boolean ippAvail = false;
+    private String usbKey = "", appliedKey = "";
     private String ippInfo = "";
     private TextView labsInfo;
     private String msg = "";
@@ -950,6 +951,61 @@ public class MainActivity extends Activity {
         conn.setPadding(0, dp(4), 0, dp(6));
         box.addView(conn);
 
+        // 저장된 프린터
+        List<String[]> saved = savedPrinters();
+        if (!saved.isEmpty()) {
+            box.addView(fieldLabel("저장된 프린터"));
+            for (String[] f : saved) {
+                LinearLayout row = new LinearLayout(this);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(dp(12), dp(8), dp(4), dp(8));
+                boolean here = f[0].equals(usbKey) && printerState != 0;
+                row.setBackground(round(here ? 0xFFE8F5E9 : C_SEG, dp(12), 0));
+                LinearLayout tx = new LinearLayout(this);
+                tx.setOrientation(LinearLayout.VERTICAL);
+                tx.addView(label((here ? "● " : "") + f[1], 14, here ? C_OK : C_TEXT, true));
+                tx.addView(label(modeName(f[2], f[3]) + (here ? "  ·  지금 연결됨" : ""), 12, C_SUB, false));
+                row.addView(tx, new LinearLayout.LayoutParams(0, -2, 1));
+                TextView del = iconButton("✕", "목록에서 지우기");
+                del.setTextColor(C_SUB);
+                del.setTextSize(16);
+                del.setOnClickListener(v -> {
+                    removeSavedPrinter(f[0]);
+                    dlg.dismiss();
+                    showPrinterPicker();
+                });
+                row.addView(del, new LinearLayout.LayoutParams(dp(40), dp(40)));
+                row.setOnClickListener(v -> {     // 이 프린터의 설정 적용
+                    prefs().edit().putBoolean(PrinterProfile.PREF_LABS, "1".equals(f[2]))
+                            .putInt(PrinterProfile.PREF_LANG, parseInt(f[3])).apply();
+                    dlg.dismiss();
+                    showPrinterPicker();
+                });
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(-1, -2);
+                rlp.topMargin = dp(6);
+                box.addView(row, rlp);
+            }
+            box.addView(fieldLabel("출력 방식"));
+        }
+        if (printerState == 2) {
+            boolean isSaved = savedPrinter(usbKey) != null;
+            Button save = baseButton(isSaved ? "✓ 저장됨 · " + printerDisplayName() : "💾 이 프린터 저장 · " + printerDisplayName());
+            save.setTextSize(13);
+            save.setTextColor(isSaved ? C_OK : C_PRIMARY);
+            save.setBackground(round(isSaved ? 0xFFE8F5E9 : C_PRIMARY_SOFT, dp(14), 0));
+            save.setSingleLine(true);
+            save.setEllipsize(TextUtils.TruncateAt.END);
+            save.setOnClickListener(v -> {
+                saveCurrentPrinter();
+                say("'" + printerDisplayName() + "'을(를) 프린터 목록에 저장했어요.", C_OK);
+                dlg.dismiss();
+                showPrinterPicker();
+            });
+            LinearLayout.LayoutParams svlp = new LinearLayout.LayoutParams(-1, dp(44));
+            svlp.topMargin = dp(8);
+            box.addView(save, svlp);
+        }
+
         final LinearLayout more = new LinearLayout(this);
         more.setOrientation(LinearLayout.VERTICAL);
         final View[] cards = new View[2];
@@ -1022,6 +1078,7 @@ public class MainActivity extends Activity {
         }
         dlg.setOnDismissListener(d -> {
             labsInfo = null;
+            if (savedPrinter(usbKey) != null && printerState == 2) saveCurrentPrinter();   // 바꾼 방식 기억
             applyPrinterState();
             // 출력 방식이 바뀌면 옵션 화면 구성도 바뀌므로 다시 그림
             if (isWide()) buildMain();
@@ -1213,6 +1270,20 @@ public class MainActivity extends Activity {
         gh.setOnClickListener(v -> openUrl(REPO_URL));
         about.addView(gh);
         col.addView(about);
+        LinearLayout upd = infoCard("앱 업데이트", "지금 버전: v" + ver + "\n"
+                + "새 버전을 받아 그대로 설치하면 설정과 저장된 프린터는 유지돼요. "
+                + "(이 앱은 인터넷 권한이 없어서 새 버전을 자동으로 확인하지는 않아요)");
+        Button dl = filledButton("⬇  최신 버전 받기", C_PRIMARY);
+        dl.setOnClickListener(v -> openUrl(APK_URL));
+        upd.addView(dl);
+        Button rel = baseButton("변경 내역 보기 (GitHub)");
+        rel.setTextColor(C_PRIMARY);
+        rel.setBackground(round(C_PRIMARY_SOFT, dp(14), 0));
+        rel.setOnClickListener(v -> openUrl(REPO_URL + "/releases"));
+        LinearLayout.LayoutParams rlp2 = new LinearLayout.LayoutParams(-1, dp(46));
+        rlp2.topMargin = dp(8);
+        upd.addView(rel, rlp2);
+        col.addView(upd);
         col.addView(infoCard("최근 업데이트", NOTES));
         col.addView(foldCard("주요 기능", FEATURES, false));
         col.addView(foldCard("사용 방법", HOWTO, true));
@@ -1306,6 +1377,7 @@ public class MainActivity extends Activity {
     }
 
     private static final String REPO_URL = "https://github.com/OnCrush/m4030-otg-print";
+    private static final String APK_URL = REPO_URL + "/releases/latest/download/OtgPrint.apk";
 
     private static final String FEATURES =
             "• PDF·사진 문서 보기 (스크롤, 두 손가락 확대)\n"
@@ -1403,14 +1475,13 @@ public class MainActivity extends Activity {
             + "• 대량 인쇄 전에는 미리보기와 1장 시험 인쇄로 먼저 확인하세요.";
 
     /** 업데이트할 때마다 바꿔 줄 것: 내용이 바뀌면 다음 실행 때 한 번 표시 */
-    private static final String NOTES_ID = "2026-11-28-f";
+    private static final String NOTES_ID = "2026-11-28-g";
     private static final String NOTES_TITLE = "업데이트 내용";
     private static final String NOTES =
-            "• 🧪 실험실: 잉크젯 등 '드라이버 없는 인쇄(IPP-over-USB)' 프린터를 지원해요. 2015년 무렵 이후 나온 에어프린트·Mopria 지원 기종 대부분이 해당돼요.\n"
-            + "• IPP 프린터는 🎨 컬러 인쇄가 돼요. 인쇄 옵션의 [색상]에서 컬러/흑백을 고르면 미리보기도 바로 바뀌어요.\n"
-            + "• 프린터 선택 → 다른 USB 프린터 → 출력 방식에 'IPP'가 추가됐어요. [자동]이면 알아서 골라요.\n"
-            + "• 시험 인쇄 페이지에 컬러 막대를 넣었어요.\n"
-            + "• 새 아이콘, 새 연결 애니메이션, 다른 앱 인쇄 애니메이션, 자세한 정보 화면 (지난 업데이트)";
+            "• 연결한 프린터의 이름을 읽어서 제목 아래에 보여 줘요. (예: HP OfficeJet Pro 9010)\n"
+            + "• 💾 프린터 목록 저장: [🖨 프린터 변경]에서 지금 프린터를 저장하면, 다음에 꽂을 때 그 프린터의 출력 방식이 자동으로 적용돼요.\n"
+            + "• ⓘ → [앱 업데이트]에서 최신 버전을 바로 받을 수 있어요.\n"
+            + "• 🧪 잉크젯 등 IPP 프린터 지원, 🎨 컬러 인쇄 (실험실)";
 
     private void showUpdateNotes() {
         String ver = "";
@@ -1586,16 +1657,37 @@ public class MainActivity extends Activity {
         UsbDevice d = UsbPrinter.findPrinter(usbManager);
         usbInfo = d == null ? "" : String.format(Locale.US, "(USB %04X:%04X)", d.getVendorId(), d.getProductId());
         ippAvail = IppUsb.supported(d);
+        usbKey = d == null ? "" : String.format(Locale.US, "%04x:%04x", d.getVendorId(), d.getProductId());
+        if (d != null && !usbKey.equals(appliedKey)) {
+            appliedKey = usbKey;
+            String[] e = savedPrinter(usbKey);
+            if (e != null) {     // 저장된 프린터면 그 설정을 바로 적용
+                prefs().edit().putBoolean(PrinterProfile.PREF_LABS, "1".equals(e[2]))
+                        .putInt(PrinterProfile.PREF_LANG, parseInt(e[3])).apply();
+                promptedFor = d.getDeviceName();
+                say("저장된 프린터 '" + e[1] + "' 설정을 불러왔어요.", C_OK);
+            }
+        }
         if (d == null) printerState = 0;
         else if (!usbManager.hasPermission(d)) printerState = 1;
         else {
             printerState = 2;
-            printerName = d.getProductName() != null ? d.getProductName() : "USB 프린터";
+            String pn = null;
+            try { pn = d.getProductName(); } catch (Exception ignored) { }
+            String mf = null;
+            try { mf = d.getManufacturerName(); } catch (Exception ignored) { }
+            printerName = pn == null || pn.trim().isEmpty() ? "USB 프린터"
+                    : (mf != null && !pn.toLowerCase(Locale.ROOT).contains(mf.toLowerCase(Locale.ROOT).split(" ")[0]) ? mf + " " + pn : pn);
             if (!d.getDeviceName().equals(deviceIdFor) && !printing) {
                 deviceIdFor = d.getDeviceName();
                 final UsbDevice dev = d;
                 new Thread(() -> {
                     String id = PrintRunner.readDeviceId(usbManager, dev);
+                    // Device ID 에 모델명이 없고 IPP 를 지원하면 IPP 로 이름을 물어봄
+                    if (PrinterProfile.field(id, "MDL", "MODEL").isEmpty() && IppUsb.supported(dev)) {
+                        String inf = PrintRunner.readIppInfo(usbManager, dev);
+                        runOnUiThread(() -> ippInfo = inf);
+                    }
                     runOnUiThread(() -> {
                         deviceId = id;
                         applyPrinterState();
@@ -1605,7 +1697,7 @@ public class MainActivity extends Activity {
                 }).start();
             }
         }
-        if (d == null) { deviceId = ""; deviceIdFor = ""; ippInfo = ""; }
+        if (d == null) { deviceId = ""; deviceIdFor = ""; ippInfo = ""; appliedKey = ""; }
         applyPrinterState();
         applyActions();
     }
@@ -1622,7 +1714,11 @@ public class MainActivity extends Activity {
                         + "다른 프린터는 '실험실(베타)' 기능으로 시험해 볼 수 있어요. "
                         + (ippAvail ? "이 프린터는 드라이버 없는 인쇄(IPP)를 지원해서 컬러로도 인쇄할 수 있을 것 같아요.\n\n" : "\n\n")
                         + "지원 언어: " + (p.cmd.isEmpty() ? "(알려주지 않음)" : p.cmd))
-                .setPositiveButton("실험실로 이동", (d, w) -> showPrinterPicker())
+                .setPositiveButton("실험실로 이동", (d, w) -> {
+                    prefs().edit().putBoolean(PrinterProfile.PREF_LABS, true).putInt(PrinterProfile.PREF_LANG, 0).apply();
+                    saveCurrentPrinter();
+                    showPrinterPicker();
+                })
                 .setNegativeButton("나중에", null)
                 .show();
     }
@@ -1630,10 +1726,65 @@ public class MainActivity extends Activity {
     private PrinterProfile profile() { return PrinterProfile.resolve(prefs(), deviceId, ippAvail); }
     private boolean labsOn() { return prefs().getBoolean(PrinterProfile.PREF_LABS, false); }
 
-    /** 연결된 프린터 이름 (Device ID 우선) */
+    /** 연결된 프린터 이름: Device ID → 저장한 이름 → IPP 모델명 → USB 제품명 */
     private String printerDisplayName() {
         String n = profile().displayName();
-        return n.isEmpty() ? printerName : n;
+        if (!n.isEmpty()) return n;
+        String[] e = savedPrinter(usbKey);
+        if (e != null && !e[1].isEmpty()) return e[1];
+        if (!ippInfo.isEmpty() && !ippInfo.startsWith("IPP") && !ippInfo.contains("…")) {
+            String first = ippInfo.split("\n")[0].trim();
+            if (!first.isEmpty() && !first.startsWith("형식")) return first;
+        }
+        return printerName.isEmpty() ? "USB 프린터" : printerName;
+    }
+
+    // ---------------- 저장된 프린터 목록 ----------------
+    // 형식: 줄마다 "키(vid:pid) \t 이름 \t 실험실(0/1) \t 출력방식"
+
+    private static int parseInt(String s) { try { return Integer.parseInt(s.trim()); } catch (Exception e) { return 0; } }
+
+    private List<String[]> savedPrinters() {
+        List<String[]> l = new ArrayList<>();
+        for (String line : prefs().getString("saved_printers", "").split("\n")) {
+            String[] f = line.split("\t");
+            if (f.length >= 4 && !f[0].isEmpty()) l.add(f);
+        }
+        return l;
+    }
+
+    private String[] savedPrinter(String key) {
+        if (key == null || key.isEmpty()) return null;
+        for (String[] f : savedPrinters()) if (f[0].equals(key)) return f;
+        return null;
+    }
+
+    private void storePrinters(List<String[]> l) {
+        StringBuilder sb = new StringBuilder();
+        for (String[] f : l) sb.append(f[0]).append('\t').append(f[1]).append('\t').append(f[2]).append('\t').append(f[3]).append('\n');
+        prefs().edit().putString("saved_printers", sb.toString()).apply();
+    }
+
+    /** 지금 연결된 프린터를 현재 출력 방식과 함께 저장 (이미 있으면 갱신) */
+    private void saveCurrentPrinter() {
+        if (usbKey.isEmpty()) return;
+        String name = printerDisplayName().replace('\t', ' ').replace('\n', ' ');
+        List<String[]> l = savedPrinters();
+        l.removeIf(f -> f[0].equals(usbKey));
+        l.add(0, new String[]{usbKey, name, labsOn() ? "1" : "0", String.valueOf(prefs().getInt(PrinterProfile.PREF_LANG, 0))});
+        storePrinters(l);
+    }
+
+    private void removeSavedPrinter(String key) {
+        List<String[]> l = savedPrinters();
+        l.removeIf(f -> f[0].equals(key));
+        storePrinters(l);
+    }
+
+    private static String modeName(String labs, String lang) {
+        if (!"1".equals(labs)) return "M4030ND 기본 방식";
+        int k = parseInt(lang);
+        return "🧪 " + (k == 1 ? "PCL" : k == 2 ? "PostScript" : k == 3 ? "IPP" : "자동");
     }
 
     /** M4030ND가 아닌 프린터가 실험실 꺼진 상태로 연결됐는지 */
@@ -1683,9 +1834,12 @@ public class MainActivity extends Activity {
     /** 제목 줄 아래: 현재 프린터 이름(모르면 USB 연결 정보)과 상태 */
     private String printerSummary() {
         String name;
-        if (!deviceId.isEmpty() && !profile().displayName().isEmpty()) name = profile().displayName();
-        else if (printerState != 0 && !usbInfo.isEmpty()) name = (labsOn() ? "USB 프린터 " : "M4030ND? ") + usbInfo;
-        else name = labsOn() ? "다른 USB 프린터" : "Samsung M4030ND";
+        if (printerState != 0) {
+            name = printerDisplayName();
+            if (name.equals("USB 프린터") && !usbInfo.isEmpty()) name += " " + usbInfo;
+        } else {
+            name = labsOn() ? "다른 USB 프린터" : "Samsung M4030ND";
+        }
         String mode = labsOn() ? " · 🧪 " + profile().langName() : "";
         String st = printerState == 0 ? "연결 안 됨" : printerState == 1 ? "권한 필요" : "연결됨";
         return "🖨 " + name + mode + "  ·  " + st + "  ›";
