@@ -47,6 +47,11 @@ public class PreviewPager extends View {
     private float zoom = 1f, panX = 0, panY = 0;
     private final android.view.ScaleGestureDetector scaler;
 
+    /** 면마다 아래에 흐리게 쓸 설명 (예: "1 / 7  ·  1장 앞면") */
+    public interface FaceLabel { String of(int index, int count); }
+    private FaceLabel faceLabel = (i, n) -> (i + 1) + " / " + n;
+    private final Paint faint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
     private final Paint paper = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint shadow = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint bmpPaint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
@@ -64,6 +69,7 @@ public class PreviewPager extends View {
         paper.setColor(Color.WHITE);
         shadow.setColor(0x1A000000);
         text.setTextAlign(Paint.Align.CENTER);
+        faint.setTextAlign(Paint.Align.CENTER);
         chevron.setStyle(Paint.Style.STROKE);
         chevron.setStrokeWidth(3 * density);
         chevron.setStrokeCap(Paint.Cap.ROUND);
@@ -77,14 +83,15 @@ public class PreviewPager extends View {
                 ViewParent p = getParent();
                 if (p != null) p.requestDisallowInterceptTouchEvent(true);
                 panX = clampPX(panX - dx);
-                if (vertical) vScroll = clampV(vScroll + dy / zoom);
+                if (vertical) vScroll = clampVz(vScroll + dy / zoom);
                 else panY = clampPY(panY - dy);
                 invalidate();
                 return true;
             }
             @Override public boolean onFling(MotionEvent e1, MotionEvent e2, float vx, float vy) {
                 if (!vertical) return false;
-                scroller.fling(0, (int) vScroll, 0, (int) (-vy / zoom), 0, 0, (int) minV(), (int) maxVz());
+                int lo = (int) clampVz(minV()), hi = (int) clampVz(maxVz());
+                scroller.fling(0, (int) vScroll, 0, (int) (-vy / zoom), 0, 0, lo, hi);
                 postInvalidateOnAnimation();
                 return true;
             }
@@ -96,7 +103,7 @@ public class PreviewPager extends View {
             }
             @Override public boolean onDoubleTap(MotionEvent e) {
                 if (engine.count() == 0) return false;
-                zoomTo(zoomed() ? 1f : 2.5f, e.getX(), e.getY());
+                zoomTo(zoom != 1f ? 1f : 2.5f, e.getX(), e.getY());
                 return true;
             }
         });
@@ -116,6 +123,7 @@ public class PreviewPager extends View {
         vertical = v;
         offset = 0;
         setContentDescription(v ? "인쇄 미리보기. 위아래로 스크롤합니다." : "인쇄 미리보기. 좌우로 밀어 페이지를 넘깁니다.");
+        zoom = 1; panX = panY = 0;
         if (v) post(() -> { vScroll = clampV(index * (vPageH() + vGap())); invalidate(); });
         invalidate();
     }
@@ -125,33 +133,45 @@ public class PreviewPager extends View {
     private boolean zoomed() { return zoom > 1.01f; }
 
     // 화면 x = panX + W/2 + (x - W/2) * zoom  (세로 모드는 y 대신 vScroll 로 이동)
-    private float clampPX(float x) { float m = getWidth() / 2f * (zoom - 1); return Math.max(-m, Math.min(m, x)); }
-    private float clampPY(float y) { float m = getHeight() / 2f * (zoom - 1); return Math.max(-m, Math.min(m, y)); }
+    private float clampPX(float x) { float m = getWidth() / 2f * (zoom - 1); return m <= 0 ? 0 : Math.max(-m, Math.min(m, x)); }
+    private float clampPY(float y) { float m = getHeight() / 2f * (zoom - 1); return m <= 0 ? 0 : Math.max(-m, Math.min(m, y)); }
+    /** 세로 모드 스크롤 범위 (확대·축소 모두 반영, 내용이 화면보다 작으면 가운데) */
+    private float clampVz(float y) {
+        float lo = minV(), hi = maxVz();
+        return lo > hi ? (lo + hi) / 2 : Math.max(lo, Math.min(hi, y));
+    }
+    /** 축소 한계: 세로 모드에서 한 면 전체가 화면에 들어오는 크기까지 (넘기기 모드는 이미 한 면이 다 보여서 축소 없음) */
+    private float minZoom() {
+        if (!vertical || getHeight() == 0) return 1f;
+        float fit = getHeight() / (vPageH() + 2 * vGap() + dp(24));
+        return Math.max(0.25f, Math.min(1f, fit));
+    }
     private float minV() { return -getHeight() / 2f * (1 - 1 / zoom); }
     private float maxVz() { return maxV() + getHeight() / 2f * (1 - 1 / zoom); }
 
     /** 손가락 위치(fx, fy)를 기준으로 확대 */
     private void zoomTo(float z, float fx, float fy) {
-        z = Math.max(1f, Math.min(MAX_ZOOM, z));
+        z = Math.max(minZoom(), Math.min(MAX_ZOOM, z));
+        if (Math.abs(z - 1f) < 0.03f) z = 1f;     // 원래 크기 근처는 딱 맞춤
         float W = getWidth(), H = getHeight();
         float cx = W / 2 + (fx - panX - W / 2) / zoom;          // 손가락 아래 내용의 원래 좌표
         if (vertical) {
             float yAbs = H / 2 + (fy - H / 2) / zoom + vScroll;
             zoom = z;
             vScroll = yAbs - H / 2 - (fy - H / 2) / zoom;
-            vScroll = Math.max(minV(), Math.min(maxVz(), vScroll));
+            vScroll = clampVz(vScroll);
         } else {
             float cy = H / 2 + (fy - panY - H / 2) / zoom;
             zoom = z;
             panY = clampPY(fy - H / 2 - (cy - H / 2) * zoom);
         }
         panX = clampPX(fx - W / 2 - (cx - W / 2) * zoom);
-        if (!zoomed()) { zoom = 1; panX = panY = 0; if (vertical) vScroll = clampV(vScroll); }
+        if (zoom <= 1f) { panX = panY = 0; if (vertical) vScroll = clampVz(vScroll); }
         invalidate();
     }
 
     private float vPad() { return dp(20); }
-    private float vGap() { return dp(16); }
+    private float vGap() { return dp(30); }     // 면 사이: 아래 흐린 페이지 표시가 들어갈 자리
     private float vPageW() { return Math.min(getWidth() - 2 * vPad(), dp(720)); }
     private float vPageH() { return vPageW() * engine.aspect(); }
     private float maxV() {
@@ -163,7 +183,7 @@ public class PreviewPager extends View {
     @Override
     public void computeScroll() {
         if (vertical && scroller.computeScrollOffset()) {
-            vScroll = zoomed() ? Math.max(minV(), Math.min(maxVz(), scroller.getCurrY())) : clampV(scroller.getCurrY());
+            vScroll = clampVz(scroller.getCurrY());
             postInvalidateOnAnimation();
         }
     }
@@ -178,7 +198,10 @@ public class PreviewPager extends View {
         index = n == 0 ? 0 : Math.max(0, Math.min(n - 1, i));
         offset = 0;
         engine.setFocus(index);
-        if (vertical && getWidth() > 0) vScroll = clampV(index * (vPageH() + vGap()));
+        if (vertical && getWidth() > 0) {
+            vScroll = zoom < 1f ? clampVz(vGap() + index * (vPageH() + vGap()) + vPageH() / 2 - getHeight() / 2f)
+                    : clampVz(index * (vPageH() + vGap()));
+        }
         invalidate();
     }
 
@@ -204,16 +227,7 @@ public class PreviewPager extends View {
         }
         c.restore();
         if (zoomed()) drawZoomBadge(c, W);
-        // 위치 표시
-        String label = (index + 1) + " / " + n;
-        text.setTextSize(dp(13));
-        text.setFakeBoldText(true);
-        float tw = text.measureText(label) + dp(24);
-        rect.set(W / 2 - tw / 2, H - dp(30), W / 2 + tw / 2, H - dp(6));
-        pill.setColor(dark ? 0x66FFFFFF : 0xCC1C1F24);
-        c.drawRoundRect(rect, dp(12), dp(12), pill);
-        text.setColor(dark ? Color.BLACK : Color.WHITE);
-        c.drawText(label, W / 2, H - dp(13.5f), text);
+        // 위치 표시는 각 면 아래 흐린 글씨 (drawSheet)
         // 넘김 화살표
         chevron.setColor(dark ? 0xCCFFFFFF : 0x991C1F24);
         float cy = (H - dp(36)) / 2;
@@ -245,19 +259,21 @@ public class PreviewPager extends View {
     /** 위아래 스크롤 모드: 면을 세로로 이어서 그림 */
     private void drawVertical(Canvas c, int n, float W, float H) {
         c.save();
-        if (zoomed()) { c.translate(panX, 0); c.scale(zoom, zoom, W / 2, H / 2); }
+        if (zoom != 1f) { c.translate(panX, 0); c.scale(zoom, zoom, W / 2, H / 2); }
         drawVerticalPages(c, n, W, H);
         c.restore();
         drawVerticalOverlay(c, n, W, H);
-        if (zoomed()) drawZoomBadge(c, W);
+        if (zoom != 1f) drawZoomBadge(c, W);
     }
 
     private void drawVerticalPages(Canvas c, int n, float W, float H) {
         float pw = vPageW(), ph = vPageH(), gap = vGap(), left = (W - pw) / 2;
         int center = 0;
         // 보이는 면 중 가운데 것부터 요청
-        int first = Math.max(0, (int) ((vScroll - gap) / (ph + gap)));
-        int last = Math.min(n - 1, (int) ((vScroll + H) / (ph + gap)));
+        // 축소하면 화면에 더 많은 면이 보임: 보이는 범위 = 가운데 ± H/2/zoom
+        float top = vScroll + H / 2 - H / 2 / zoom, bot = vScroll + H / 2 + H / 2 / zoom;
+        int first = Math.max(0, (int) ((top - gap) / (ph + gap)));
+        int last = Math.min(n - 1, (int) (bot / (ph + gap)));
         float mid = vScroll + H / 2;
         center = Math.max(0, Math.min(n - 1, (int) ((mid - gap) / (ph + gap))));
         if (center != index) {
@@ -270,6 +286,7 @@ public class PreviewPager extends View {
             if (i == center) continue;
             drawSheetAt(c, i, left, gap + i * (ph + gap) - vScroll, pw, ph);
         }
+        for (int i = first; i <= last; i++) drawFaceLabel(c, i, n, W / 2, gap + i * (ph + gap) - vScroll + ph + dp(19));
     }
 
     private void drawVerticalOverlay(Canvas c, int n, float W, float H) {
@@ -283,9 +300,9 @@ public class PreviewPager extends View {
         text.setColor(dark ? Color.BLACK : Color.WHITE);
         c.drawText(label, W - tw / 2 - dp(12), dp(26.5f), text);
         // 스크롤 위치 막대
-        float total = maxV() + H;
-        if (total > H) {
-            float bh = Math.max(dp(30), H * H / total), by = (H - bh) * (vScroll / Math.max(1, maxV()));
+        float lo = minV(), hi = maxVz(), view = H / zoom, total = hi - lo + view;
+        if (hi > lo && total > view) {
+            float bh = Math.max(dp(30), H * view / total), by = (H - bh) * ((vScroll - lo) / (hi - lo));
             pill.setColor(dark ? 0x55FFFFFF : 0x551C1F24);
             rect.set(W - dp(5), by, W - dp(2), by + bh);
             c.drawRoundRect(rect, dp(2), dp(2), pill);
@@ -293,11 +310,24 @@ public class PreviewPager extends View {
     }
 
     private void drawSheet(Canvas c, int i, float dx, float W, float H) {
-        float pad = dp(36), top = dp(10), bottom = dp(40);
+        float pad = dp(36), top = dp(10), bottom = dp(34);
         float aw = W - 2 * pad, ah = H - top - bottom;
         float asp = engine.aspect();
         float pw = Math.min(aw, ah / asp), ph = pw * asp;
-        drawSheetAt(c, i, dx + (W - pw) / 2, top + (ah - ph) / 2, pw, ph);
+        float t = top + (ah - ph) / 2;
+        drawSheetAt(c, i, dx + (W - pw) / 2, t, pw, ph);
+        drawFaceLabel(c, i, engine.count(), dx + W / 2, t + ph + dp(19));
+    }
+
+    public void setFaceLabel(FaceLabel l) { faceLabel = l; invalidate(); }
+
+    /** 면 아래 작은 회색 글씨: "3 / 7  ·  2장 앞면" */
+    private void drawFaceLabel(Canvas c, int i, int n, float cx, float baseline) {
+        String s = faceLabel.of(i, n);
+        if (s == null || s.isEmpty()) return;
+        faint.setTextSize(dp(11.5f));
+        faint.setColor(dark ? 0x99FFFFFF : 0xFF9AA1AC);
+        c.drawText(s, cx, baseline, faint);
     }
 
     private void drawSheetAt(Canvas c, int i, float left, float t, float pw, float ph) {

@@ -533,6 +533,7 @@ public class MainActivity extends Activity {
         pager = new PreviewPager(this, previewEngine, false);
         pager.setVertical(vert);
         pager.setIndex(previewIndex);
+        pager.setFaceLabel(this::faceLabel);
         pager.setListener(new PreviewPager.Listener() {
             @Override public void onPageChanged(int i) { previewIndex = i; }
             @Override public void onTap(int i) { }
@@ -784,6 +785,13 @@ public class MainActivity extends Activity {
         });
         bar.addView(cancelBtn, new LinearLayout.LayoutParams(-1, dp(54)));
         return bar;
+    }
+
+    /** 미리보기 면 아래 표시: "3 / 7", 양면이면 "3 / 7  ·  2장 앞면" */
+    private String faceLabel(int i, int n) {
+        String s = (i + 1) + " / " + n;
+        if (opts.duplex != 0 && opts.parity == 0) s += "  ·  " + (i / 2 + 1) + "장 " + (i % 2 == 0 ? "앞면" : "뒷면");
+        return s;
     }
 
     /** 색상: 컬러 프린터면 선택, 흑백 전용이면 '흑백'으로 잠긴 채 보여줌 */
@@ -1655,14 +1663,13 @@ public class MainActivity extends Activity {
             + "• 대량 인쇄 전에는 미리보기와 1장 시험 인쇄로 먼저 확인하세요.";
 
     /** 업데이트할 때마다 바꿔 줄 것: 내용이 바뀌면 다음 실행 때 한 번 표시 */
-    private static final String NOTES_ID = "2026-11-28-k";
+    private static final String NOTES_ID = "2026-11-28-l";
     private static final String NOTES_TITLE = "업데이트 내용";
     private static final String NOTES =
-            "• 🧪 컬러 레이저도 컬러로: PCL·PostScript 방식에서도 컬러 프린터면 컬러로 인쇄할 수 있어요.\n"
-            + "• 색상 옵션이 항상 보여요. 흑백 전용 프린터(M4030ND 등)는 '흑백'으로 잠겨 있어요.\n"
-            + "• 컬러 프린터인데 잠겨 있으면, 실험실에서 [컬러 지원으로 표시]를 누르면 풀려요.\n"
-            + "• 미리보기 확대: 두 손가락으로 벌리거나 두 번 탭 (지난 업데이트)\n"
-            + "• 인쇄 옵션에서 출력 방식 전환, IPP 실패 시 PCL/PS 재시도 (지난 업데이트)";
+            "• 미리보기 축소: 위아래 스크롤 모드에서 두 손가락으로 오므리면 작아져요. 한 면 전체가 화면에 들어오는 크기까지만 줄어들어요.\n"
+            + "• 미리보기 각 면 아래에 '3 / 7'처럼 몇 번째 면인지 흐린 글씨로 표시해요.\n"
+            + "• 양면 인쇄면 '3 / 7 · 2장 앞면'처럼 몇 번째 종이의 앞·뒷면인지도 알려줘요.\n"
+            + "• 🧪 컬러 레이저도 PCL·PostScript로 컬러 인쇄, 흑백 프린터는 색상 옵션 잠금 (지난 업데이트)";
 
     private void showUpdateNotes() {
         String ver = "";
