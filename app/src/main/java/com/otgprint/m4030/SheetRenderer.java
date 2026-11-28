@@ -99,17 +99,48 @@ public class SheetRenderer implements Closeable {
             cells = new Rect[]{new Rect(0, 0, W, H)};
         }
         for (int k = 0; k < sheet.length && k < cells.length; k++) {
-            drawPage(pages.get(sheet[k]), cells[k], o, bmp);
+            drawPage(pages.get(sheet[k]), cells[k], o, bmp, false);
         }
     }
 
-    private void drawPage(PageRef p, Rect cell, PrintOptions o, Bitmap bmp) throws IOException {
+    /** 문서 보기용: 원본 페이지를 회전 없이 bmp 전체에 맞춰 그림 (컬러) */
+    public void renderPlain(PageRef p, Bitmap bmp) throws IOException {
+        bmp.eraseColor(Color.WHITE);
+        PrintOptions o = new PrintOptions();
+        o.orientation = 1;   // 회전하지 않음
+        drawPage(p, new Rect(0, 0, bmp.getWidth(), bmp.getHeight()), o, bmp, true);
+    }
+
+    /** 페이지 세로/가로 비율 (높이 ÷ 너비) */
+    public float aspect(PageRef p) {
+        try {
+            if (p.pdf) {
+                try (PdfRenderer.Page page = renderer(p.uri).openPage(p.index)) {
+                    return page.getHeight() / (float) page.getWidth();
+                }
+            }
+            BitmapFactory.Options o = new BitmapFactory.Options();
+            o.inJustDecodeBounds = true;
+            try (InputStream in = cr.openInputStream(p.uri)) { BitmapFactory.decodeStream(in, null, o); }
+            float a = o.outHeight / (float) Math.max(1, o.outWidth);
+            try (InputStream in = cr.openInputStream(p.uri)) {
+                int ori = new ExifInterface(in).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL);
+                if (ori == ExifInterface.ORIENTATION_ROTATE_90 || ori == ExifInterface.ORIENTATION_ROTATE_270) a = 1 / a;
+            } catch (Exception ignored) { }
+            return a > 0 ? a : 1.414f;
+        } catch (Exception e) {
+            return 1.414f;
+        }
+    }
+
+    private void drawPage(PageRef p, Rect cell, PrintOptions o, Bitmap bmp, boolean display) throws IOException {
         if (p.pdf) {
             PdfRenderer r = renderer(p.uri);
             try (PdfRenderer.Page page = r.openPage(p.index)) {
                 boolean actual = o.scale == 1 && o.nup == 1;
                 Matrix m = place(page.getWidth(), page.getHeight(), cell, o, actual ? 300f / 72f : -1);
-                page.render(bmp, actual ? null : cell, m, PdfRenderer.Page.RENDER_MODE_FOR_PRINT);
+                page.render(bmp, actual ? null : cell, m,
+                        display ? PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY : PdfRenderer.Page.RENDER_MODE_FOR_PRINT);
             }
         } else {
             Bitmap img = decodeImage(cr, p.uri);
