@@ -135,7 +135,7 @@ public class OtgPrintService extends PrintService {
                 List<Integer> sel = new ArrayList<>();
                 for (int p = 0; p < count; p++) { pages.add(new SheetRenderer.PageRef(u, true, p)); sel.add(p); }
                 List<int[]> faces = SheetRenderer.buildSheets(sel, o);
-                result = PrintRunner.run(getContentResolver(), um, dev, pages, faces, o, new PrintRunner.Callback() {
+                result = PrintRunner.run(getContentResolver(), getSharedPreferences("settings", MODE_PRIVATE), um, dev, pages, faces, o, new PrintRunner.Callback() {
                     @Override public void progress(int done, int total) {
                         if (Build.VERSION.SDK_INT >= 24 && total > 0) {
                             main.post(() -> {

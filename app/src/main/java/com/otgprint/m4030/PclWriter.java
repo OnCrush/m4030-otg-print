@@ -3,80 +3,59 @@ package com.otgprint.m4030;
 import android.graphics.Bitmap;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 
 /**
- * 비트맵을 PCL5 흑백 래스터로 변환해 프린터로 보낸다.
+ * 비트맵을 PCL5 흑백 래스터로 변환해 프린터로 보낸다. (M4030ND 기본 방식)
  * 작업 시작/끝에 PJL UEL 을 넣어 프린터가 작업 종료를 확실히 인식하게 한다
  * (첫 페이지 무한 반복 인쇄를 막는 핵심).
  */
-public class PclWriter {
+public class PclWriter extends PrinterWriter {
     public static final int DPI = 300;
     /** 인쇄 가능 영역의 위쪽 시작 위치 (1/300 인치) */
     static final int TOP_OFFSET = 50;
-    private static final byte ESC = 0x1B;
+    private static final int ESC = 0x1B;
 
-    public interface Cancel { boolean isCancelled(); }
-
-    private final UsbPrinter usb;
-    private final byte[] buf = new byte[32768];
-    private int bufLen = 0;
-
-    public PclWriter(UsbPrinter usb) { this.usb = usb; }
-
-    private void raw(byte[] b, int off, int len) throws IOException {
-        if (len > buf.length - bufLen) flush();
-        if (len > buf.length) { usb.write(b, off, len); return; }
-        System.arraycopy(b, off, buf, bufLen, len);
-        bufLen += len;
-    }
-
-    private void str(String s) throws IOException {
-        byte[] b = s.getBytes(StandardCharsets.US_ASCII);
-        raw(b, 0, b.length);
-    }
+    public PclWriter(UsbPrinter usb, boolean pjl) { super(usb, pjl); }
 
     private void esc(String s) throws IOException {
-        raw(new byte[]{ESC}, 0, 1);
+        raw1(ESC);
         str(s);
     }
 
-    public void flush() throws IOException {
-        if (bufLen > 0) { usb.write(buf, 0, bufLen); bufLen = 0; }
-    }
-
-    /**
-     * @param paperCode PCL 용지 코드 (A4=26, Letter=2 …)
-     * @param duplexMode 0 = 단면, 1 = 양면(긴 쪽), 2 = 양면(짧은 쪽)
-     */
-    public void beginJob(int paperCode, int duplexMode) throws IOException {
+    @Override
+    public void beginJob(PrintOptions o) throws IOException {
         esc("%-12345X");
-        str("@PJL\r\n");
-        str("@PJL JOB NAME=\"OTGPrint\"\r\n");
-        str("@PJL SET COPIES=1\r\n");
-        str("@PJL SET RESOLUTION=" + DPI + "\r\n");
-        str("@PJL SET DUPLEX=" + (duplexMode != 0 ? "ON" : "OFF") + "\r\n");
-        if (duplexMode != 0) str("@PJL SET BINDING=" + (duplexMode == 2 ? "SHORTEDGE" : "LONGEDGE") + "\r\n");
-        str("@PJL ENTER LANGUAGE=PCL\r\n");
+        if (pjl) {
+            str("@PJL\r\n");
+            str("@PJL JOB NAME=\"OTGPrint\"\r\n");
+            str("@PJL SET COPIES=1\r\n");
+            str("@PJL SET RESOLUTION=" + DPI + "\r\n");
+            str("@PJL SET DUPLEX=" + (o.duplex != 0 ? "ON" : "OFF") + "\r\n");
+            if (o.duplex != 0) str("@PJL SET BINDING=" + (o.duplex == 2 ? "SHORTEDGE" : "LONGEDGE") + "\r\n");
+            str("@PJL ENTER LANGUAGE=PCL\r\n");
+        }
         esc("E");                          // 리셋
-        esc("&l" + paperCode + "A");       // 용지 크기
+        esc("&l" + o.paperCode() + "A");   // 용지 크기
         esc("&l0O");                       // 세로 (가로 내용은 앱에서 회전해서 보냄)
         esc("&l1X");                       // 1부 (부수는 앱에서 반복 전송)
-        esc("&l" + duplexMode + "S");      // 0 단면 / 1 긴 쪽 / 2 짧은 쪽
+        esc("&l" + o.duplex + "S");        // 0 단면 / 1 긴 쪽 / 2 짧은 쪽
         esc("&l0E");                       // 위 여백 0
         esc("&u" + DPI + "D");             // 단위 1/300 인치
         esc("*t" + DPI + "R");             // 래스터 해상도
     }
 
+    @Override
     public void endJob() throws IOException {
         esc("E");
         esc("%-12345X");
-        str("@PJL EOJ NAME=\"OTGPrint\"\r\n");
-        esc("%-12345X");
+        if (pjl) {
+            str("@PJL EOJ NAME=\"OTGPrint\"\r\n");
+            esc("%-12345X");
+        }
         flush();
     }
 
-    /** 작업 도중 취소/멈춤 상태를 정리할 때 단독으로 보내는 리셋 명령 */
+    @Override
     public void sendReset() throws IOException {
         esc("%-12345X");
         esc("E");
@@ -84,23 +63,17 @@ public class PclWriter {
         flush();
     }
 
-    /** 빈 페이지 (양면 + 여러 부 인쇄 시 홀수 페이지 보정) */
-    public void blankPage() throws IOException {
-        str("\f");
-    }
+    @Override
+    public void blankPage() throws IOException { str("\f"); }
 
-    /**
-     * @param bmp PAGE_W x PAGE_H ARGB 비트맵 (흰 배경)
-     * @param dither true 면 사진용 오차확산, false 면 문서용 임계값
-     * @param threshold 0~255, 이보다 어두우면 검정 (문서 모드)
-     */
-    public void page(Bitmap bmp, boolean dither, int threshold, float gamma, boolean tonerSave, Cancel cancel) throws IOException {
+    @Override
+    public void page(Bitmap bmp, PrintOptions o, Cancel cancel) throws IOException {
         int w = bmp.getWidth(), h = bmp.getHeight();
         int rowBytes = (w + 7) / 8;
         byte[] row = new byte[rowBytes];
         byte[] packed = new byte[rowBytes + rowBytes / 128 + 4];
         int[] px = new int[w];
-        Mono mono = new Mono(w, dither, threshold, gamma, tonerSave);
+        Mono mono = new Mono(w, o.photo, o.threshold(), o.gamma(), o.tonerSave);
 
         esc("*p0x" + TOP_OFFSET + "Y");
         esc("*r" + w + "S");
@@ -122,6 +95,8 @@ public class PclWriter {
         str("\f");
         flush();
     }
+
+    // ---------------- 흑백 변환 (PCL/PS/미리보기 공용) ----------------
 
     /** 밝기 단계(0=가장 어둡게 ~ 8=가장 밝게) → 감마 값 */
     public static final float[] GAMMAS = {1.3f, 1.15f, 1.0f, 0.85f, 0.72f, 0.62f, 0.53f, 0.45f, 0.38f};
@@ -194,6 +169,7 @@ public class PclWriter {
         return (v * a + 255 * (255 - a)) / 255;      // 투명 부분은 흰색
     }
 
+    /** TIFF PackBits (PostScript RunLengthDecode 와도 호환: 길이 바이트 128 은 쓰지 않음) */
     static int packBits(byte[] in, int len, byte[] out) {
         int i = 0, o = 0;
         while (i < len) {

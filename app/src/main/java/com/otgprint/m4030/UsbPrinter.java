@@ -82,6 +82,25 @@ public class UsbPrinter implements Closeable {
         }
     }
 
+    /**
+     * IEEE 1284 Device ID (프린터 자기소개 문자열) 읽기.
+     * 예: "MFG:Samsung;CMD:PCL5E,PCL6,POSTSCRIPT,PJL;MDL:M4030 Series;"
+     * 실패하면 빈 문자열.
+     */
+    public String readDeviceId() {
+        try {
+            byte[] buf = new byte[1024];
+            int index = (intf.getId() << 8) | intf.getAlternateSetting();
+            int n = conn.controlTransfer(0xA1, 0, 0, index, buf, buf.length, 2000);
+            if (n < 3) return "";
+            int len = ((buf[0] & 0xFF) << 8) | (buf[1] & 0xFF);
+            if (len > n || len < 2) len = n;
+            return new String(buf, 2, len - 2, java.nio.charset.StandardCharsets.ISO_8859_1).trim();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
     @Override
     public void close() {
         try { conn.releaseInterface(intf); } catch (Exception ignored) { }

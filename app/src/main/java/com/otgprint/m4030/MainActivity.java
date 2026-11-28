@@ -77,6 +77,8 @@ public class MainActivity extends Activity {
     private String docTitle = "";
     private int printerState = 0;        // 0 없음, 1 권한 필요, 2 준비됨
     private String printerName = "";
+    private String deviceId = "", deviceIdFor = "";
+    private TextView labsInfo;
     private String msg = "";
     private int msgColor = C_SUB;
     private int progCur = 0, progTotal = 0;
@@ -530,6 +532,7 @@ public class MainActivity extends Activity {
         spAction.setBackground(round(Color.WHITE, dp(16), 0));
         spAction.setOnClickListener(v -> {
             if (printerState == 1) deviceWithPermission();
+            else if (printerState == 2) showLabs();
             else showConnectSheet();
         });
         row.addView(spAction);
@@ -837,6 +840,12 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(-1, -2);
         glp.topMargin = dp(14);
         box.addView(guide, glp);
+        TextView labs = label("🧪  M4030ND가 아닌 프린터인가요? 실험실 기능", 14, C_PRIMARY, true);
+        labs.setGravity(Gravity.CENTER);
+        labs.setMinHeight(dp(48));
+        labs.setPadding(0, dp(8), 0, 0);
+        labs.setOnClickListener(v -> showLabs());
+        box.addView(labs);
 
         ScrollView sv = new ScrollView(this);
         sv.addView(box);
@@ -852,6 +861,130 @@ public class MainActivity extends Activity {
         dlg.setOnDismissListener(d -> { if (connectDlg == dlg) { connectDlg = null; cDot = null; } });
         dlg.show();
         applyPrinterState();
+    }
+
+    // ======================================================================
+    // 실험실 (다른 프린터)
+    // ======================================================================
+
+    private void showLabs() {
+        final Dialog dlg = new Dialog(this);
+        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(22), dp(20), dp(22), dp(16));
+        box.setBackground(round(Color.WHITE, dp(24), 0));
+
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        head.addView(label("🧪", 26, C_TEXT, false));
+        LinearLayout ht = new LinearLayout(this);
+        ht.setOrientation(LinearLayout.VERTICAL);
+        ht.setPadding(dp(12), 0, 0, 0);
+        ht.addView(label("실험실 · 다른 프린터", 18, C_TEXT, true));
+        ht.addView(label("베타 기능이에요. 기본은 M4030ND 방식입니다.", 12, C_SUB, false));
+        head.addView(ht, new LinearLayout.LayoutParams(0, -2, 1));
+        box.addView(head);
+
+        final LinearLayout more = new LinearLayout(this);
+        more.setOrientation(LinearLayout.VERTICAL);
+        View sw = switchRow("다른 프린터 사용", "켜면 프린터의 지원 언어를 보고 출력 방식을 고릅니다", labsOn(), v -> {
+            prefs().edit().putBoolean(PrinterProfile.PREF_LABS, v).apply();
+            more.setVisibility(v ? View.VISIBLE : View.GONE);
+            applyLabsInfo();
+            applyPrinterState();
+        });
+        LinearLayout.LayoutParams swlp = new LinearLayout.LayoutParams(-1, -2);
+        swlp.topMargin = dp(10);
+        box.addView(sw, swlp);
+
+        more.addView(fieldLabel("출력 방식"));
+        more.addView(segmented(new String[]{"자동", "PCL", "PostScript"}, prefs().getInt(PrinterProfile.PREF_LANG, 0), v -> {
+            prefs().edit().putInt(PrinterProfile.PREF_LANG, v).apply();
+            applyLabsInfo();
+            applyPrinterState();
+        }));
+        labsInfo = label("", 13, C_TEXT, false);
+        labsInfo.setLineSpacing(0, 1.3f);
+        labsInfo.setPadding(dp(12), dp(10), dp(12), dp(10));
+        labsInfo.setBackground(round(C_SEG, dp(12), 0));
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(-1, -2);
+        ilp.topMargin = dp(12);
+        more.addView(labsInfo, ilp);
+        Button test = filledButton("🖨  시험 인쇄 (1장)", 0xFF6A1B9A);
+        test.setOnClickListener(v -> testPrint());
+        more.addView(test);
+        more.setVisibility(labsOn() ? View.VISIBLE : View.GONE);
+        box.addView(more);
+
+        TextView guide = label("• 대부분의 사무용 레이저 프린터(HP·삼성·교세라·리코·제록스·브라더 일부)는 PCL이나 PostScript를 지원해요.\n"
+                + "• 저가형 GDI 프린터와 대부분의 잉크젯은 아직 지원하지 않아요.\n"
+                + "• 먼저 [시험 인쇄]로 확인한 뒤 사용하세요. 이상하면 상단의 [긴급 정지]를 누르세요.", 12, C_SUB, false);
+        guide.setLineSpacing(0, 1.3f);
+        guide.setPadding(0, dp(14), 0, 0);
+        box.addView(guide);
+
+        Button close = baseButton("닫기");
+        close.setTextColor(C_TEXT);
+        close.setBackground(round(C_SEG, dp(14), 0));
+        close.setOnClickListener(v -> dlg.dismiss());
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-1, dp(48));
+        clp.topMargin = dp(14);
+        box.addView(close, clp);
+
+        ScrollView sv = new ScrollView(this);
+        sv.addView(box);
+        dlg.setContentView(sv);
+        Window w = dlg.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            w.setLayout(Math.min(dp(480), (int) (getResources().getDisplayMetrics().widthPixels * 0.94f)),
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        dlg.setOnDismissListener(d -> labsInfo = null);
+        dlg.show();
+        applyLabsInfo();
+        refreshPrinter();
+    }
+
+    private void applyLabsInfo() {
+        if (labsInfo == null) return;
+        if (printerState != 2) {
+            labsInfo.setText(printerState == 1 ? "프린터가 감지됐어요. USB 권한을 허용하면 정보를 읽어요." : "프린터를 연결하면 정보를 읽어 와요.");
+            return;
+        }
+        if (deviceId.isEmpty()) { labsInfo.setText("프린터 정보를 읽는 중…  (" + printerName + ")"); return; }
+        PrinterProfile p = profile();
+        StringBuilder sb = new StringBuilder();
+        sb.append("감지된 프린터: ").append(printerDisplayName()).append('\n');
+        sb.append("지원 언어: ").append(p.cmd.isEmpty() ? "(알려주지 않음)" : p.cmd).append('\n');
+        sb.append("사용할 방식: ").append(p.langName()).append(p.pjl ? " + PJL" : "");
+        if (!p.note.isEmpty()) sb.append("\n\n⚠ ").append(p.note);
+        labsInfo.setText(sb.toString());
+        labsInfo.setTextColor(p.note.isEmpty() ? C_TEXT : C_WARN);
+    }
+
+    private void testPrint() {
+        if (printing) return;
+        final UsbDevice dev = deviceWithPermission();
+        if (dev == null) return;
+        printing = true;
+        say("시험 페이지를 보내는 중…", C_PRIMARY);
+        new Thread(() -> {
+            String r;
+            int col;
+            try {
+                PrinterProfile p = PrintRunner.testPage(prefs(), usbManager, dev);
+                r = "시험 페이지를 보냈어요 (" + p.langName() + "). 네 모서리 사각형과 회색 단계가 잘 나오는지 확인하세요.";
+                col = C_OK;
+            } catch (Exception e) {
+                r = "시험 인쇄 실패: " + e.getMessage();
+                col = C_ERR;
+            }
+            final String fr = r;
+            final int fc = col;
+            runOnUiThread(() -> { printing = false; say(fr, fc); });
+        }).start();
     }
 
     /** HWP·Word·PPT·Excel 등은 해당 앱에서 안드로이드 인쇄 → 이 프린터 선택 */
@@ -920,6 +1053,12 @@ public class MainActivity extends Activity {
                 + "2. 상단의 연결 상태를 눌러 USB 권한을 허용합니다.\n"
                 + "3. PDF를 열고 오른쪽 아래 [인쇄]를 누릅니다.\n"
                 + "4. 미리보기를 보면서 옵션을 고르고 [인쇄]를 누릅니다."));
+        LinearLayout lc = infoCard("🧪 실험실 (베타)", "M4030ND 외의 USB 프린터로 인쇄를 시험해 볼 수 있어요. "
+                + "프린터가 알려주는 지원 언어를 보고 PCL 또는 PostScript로 보냅니다.");
+        Button lb = filledButton("실험실 열기", 0xFF6A1B9A);
+        lb.setOnClickListener(v -> showLabs());
+        lc.addView(lb);
+        col.addView(lc);
         col.addView(infoCard("다른 앱에서 인쇄하기 (HWP · Word · PPT · Excel)", OFFICE_HOWTO));
         Button ps = filledButton("인쇄 서비스 설정 열기", C_PRIMARY);
         ps.setOnClickListener(v -> openPrintSettings());
@@ -1149,9 +1288,32 @@ public class MainActivity extends Activity {
         else {
             printerState = 2;
             printerName = d.getProductName() != null ? d.getProductName() : "USB 프린터";
+            if (!d.getDeviceName().equals(deviceIdFor) && !printing) {
+                deviceIdFor = d.getDeviceName();
+                final UsbDevice dev = d;
+                new Thread(() -> {
+                    String id = PrintRunner.readDeviceId(usbManager, dev);
+                    runOnUiThread(() -> { deviceId = id; applyPrinterState(); applyLabsInfo(); });
+                }).start();
+            }
         }
+        if (d == null) { deviceId = ""; deviceIdFor = ""; }
         applyPrinterState();
         applyActions();
+    }
+
+    private PrinterProfile profile() { return PrinterProfile.resolve(prefs(), deviceId); }
+    private boolean labsOn() { return prefs().getBoolean(PrinterProfile.PREF_LABS, false); }
+
+    /** 연결된 프린터 이름 (Device ID 우선) */
+    private String printerDisplayName() {
+        String n = profile().displayName();
+        return n.isEmpty() ? printerName : n;
+    }
+
+    /** M4030ND가 아닌 프린터가 실험실 꺼진 상태로 연결됐는지 */
+    private boolean otherPrinterWithoutLabs() {
+        return printerState == 2 && !deviceId.isEmpty() && !PrinterProfile.isM4030(deviceId) && !labsOn();
     }
 
     private GradientDrawable dot(int color) {
@@ -1166,7 +1328,9 @@ public class MainActivity extends Activity {
         int color = printerState == 0 ? C_ERR : printerState == 1 ? C_WARN : C_OK;
         String shortText = printerState == 0 ? "미연결" : printerState == 1 ? "권한 필요" : "연결됨";
         String title = printerState == 0 ? "프린터가 연결되지 않았어요" : printerState == 1 ? "프린터 감지됨 · 권한 필요" : "프린터 연결됨";
-        String sub = printerState == 0 ? "아래 순서대로 연결해 주세요" : printerState == 1 ? "[USB 권한 허용]을 눌러 주세요" : printerName;
+        String sub = printerState == 0 ? "아래 순서대로 연결해 주세요" : printerState == 1 ? "[USB 권한 허용]을 눌러 주세요"
+                : otherPrinterWithoutLabs() ? printerDisplayName() + " · M4030ND가 아니에요. 🧪 실험실에서 시험해 보세요"
+                : printerDisplayName() + (labsOn() ? " · 🧪 " + profile().langName() : "");
 
         if (statusIcon != null) {
             statusIcon.setTextColor(color);
@@ -1179,9 +1343,9 @@ public class MainActivity extends Activity {
         }
         if (spDot != null) {
             spDot.setBackground(dot(color));
-            spTitle.setText(printerState == 2 ? "프린터 연결됨 · " + printerName : title);
-            spAction.setVisibility(printerState == 2 ? View.GONE : View.VISIBLE);
-            spAction.setText(printerState == 1 ? "권한 허용" : "연결 방법");
+            spTitle.setText(printerState == 2 ? "프린터 연결됨 · " + printerDisplayName() + (otherPrinterWithoutLabs() ? " (실험실 필요)" : "") : title);
+            spAction.setVisibility(printerState == 2 && !otherPrinterWithoutLabs() ? View.GONE : View.VISIBLE);
+            spAction.setText(printerState == 1 ? "권한 허용" : printerState == 2 ? "🧪 실험실" : "연결 방법");
         }
         if (cDot != null) {
             cDot.setBackground(dot(color));
@@ -1220,8 +1384,8 @@ public class MainActivity extends Activity {
         UsbDevice dev = deviceWithPermission();
         if (dev == null) return;
         new Thread(() -> {
-            try (UsbPrinter usb = UsbPrinter.open(usbManager, dev)) {
-                new PclWriter(usb).sendReset();
+            try {
+                PrintRunner.reset(prefs(), usbManager, dev);
                 say("프린터 초기화 명령을 보냈어요. 계속 출력되면 프린터의 취소(X) 버튼을 길게 누르세요.", C_OK);
             } catch (Exception e) {
                 say("초기화 실패: " + e.getMessage(), C_ERR);
@@ -1393,7 +1557,7 @@ public class MainActivity extends Activity {
             String result;
             int color;
             try {
-                PrintRunner.Result r = PrintRunner.run(getContentResolver(), usbManager, dev, ps, faces, o,
+                PrintRunner.Result r = PrintRunner.run(getContentResolver(), prefs(), usbManager, dev, ps, faces, o,
                         new PrintRunner.Callback() {
                             @Override public void progress(int done, int total) {
                                 runOnUiThread(() -> {
