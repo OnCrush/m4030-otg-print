@@ -1,11 +1,25 @@
-# M4030 OTG 인쇄
+# OTG 인쇄
 
-Samsung ProXpress M4030ND용 안드로이드 USB OTG 인쇄 앱입니다. PDF 파일이나 사진을 300dpi PCL5 흑백 래스터로 바꿔 USB로 직접 보냅니다.
-인쇄 작업의 시작과 끝에 PJL UEL/EOJ를 넣어 프린터가 작업 종료를 확실히 인식하게 했습니다(첫 페이지 무한 인쇄 방지).
+안드로이드 기기를 USB OTG로 프린터에 직접 연결해 인쇄하는 무료 앱입니다. 제작: **OnCrush**
 
-## 빌드
-- GitHub에 올리면 Actions가 자동으로 빌드해서 Releases에 OtgPrint.apk를 올립니다.
-- 또는 Android Studio에서 이 폴더를 열고 Build > Build APK를 실행합니다.
+**다운로드 (항상 최신 버전):** https://github.com/OnCrush/m4030-otg-print/releases/latest/download/OtgPrint.apk
 
-## 기능
-PDF/사진 다중 선택, 공유 메뉴로 받기, 페이지 범위, 부수, 양면, 사진 모드(디더링), 진하게, 인쇄 중지, 프린터 리셋 명령 보내기
+## 주요 기능
+- PDF·사진 보기와 실제 출력과 같은 흑백 미리보기
+- 부수, 페이지 범위, 양면, 용지 5종, 모아찍기, 방향, 실제 크기, 홀짝, 역순, 토너 절약 등
+- 인쇄 진행 창과 긴급 정지
+- 안드로이드 기본 인쇄 서비스: 한컴오피스·MS Office 등 다른 앱에서 바로 인쇄
+- 기본 지원: 삼성 ProXpress M4030ND / 실험실(베타): PCL·PostScript 지원 USB 레이저 프린터
+- 인터넷 권한 없음: 문서가 기기 밖으로 나가지 않습니다
+
+## 개인정보
+개인정보를 수집하지 않습니다. 앱은 인터넷 권한이 없고, 문서와 설정은 기기 안에서만 처리됩니다.
+
+## 고지
+- 개인이 만든 비공식 앱이며 삼성전자, HP Inc. 등 프린터 제조사와 관련이 없습니다.
+- Samsung, ProXpress는 삼성전자의, HP·LaserJet·PCL은 HP Inc.의, PostScript는 Adobe의 상표입니다. 그 밖의 상표는 각 소유자의 것입니다.
+- 공용 장비(회사·학교·군 등)에 연결할 때는 관리자 허가와 보안 규정을 먼저 확인하세요.
+- 이용 약관은 앱의 ⓘ 정보 화면에 있습니다.
+
+## 라이선스
+MIT License © 2026 OnCrush — [LICENSE](LICENSE)

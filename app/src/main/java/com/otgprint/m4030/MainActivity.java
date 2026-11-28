@@ -57,7 +57,7 @@ import java.util.Locale;
 public class MainActivity extends Activity {
     private static final String ACTION_USB_PERMISSION = "com.otgprint.m4030.USB_PERMISSION";
     private static final int REQ_PICK = 1;
-    private static final String TERMS_KEY = "agreed_terms_v1";
+    private static final String TERMS_KEY = "agreed_terms_v2";   // 약관이 바뀌면 숫자를 올려 다시 동의받음
 
     // ---- 색상 ----
     private static final int C_VIEW_BG = 0xFFE6E9EE, C_BG = 0xFFF3F5F8, C_CARD = 0xFFFFFFFF, C_TEXT = 0xFF1C1F24,
@@ -77,7 +77,7 @@ public class MainActivity extends Activity {
     private String docTitle = "";
     private int printerState = 0;        // 0 없음, 1 권한 필요, 2 준비됨
     private String printerName = "";
-    private String deviceId = "", deviceIdFor = "";
+    private String deviceId = "", deviceIdFor = "", promptedFor = "";
     private TextView labsInfo;
     private String msg = "";
     private int msgColor = C_SUB;
@@ -328,6 +328,7 @@ public class MainActivity extends Activity {
         guideChip = chip("🔌 연결 방법", C_TEXT, 0, v -> showConnectSheet());
         chips.addView(guideChip);
         chips.addView(chip("🖨 프린터 변경", C_TEXT, 0, v -> showPrinterPicker()));
+        chips.addView(chip("📑 HWP·Office 인쇄", C_TEXT, 0, v -> showOfficeGuide(null)));
         chips.setPadding(0, 0, dp(28), 0);   // 끝에 여유를 둬서 마지막 칩이 화살표에 가리지 않게
 
         // 가로 스크롤 + 오른쪽 끝 흐림 + '›' 표시 (더 있다는 것을 알려 줌)
@@ -1080,19 +1081,53 @@ public class MainActivity extends Activity {
 
     /** HWP·Word·PPT·Excel 등은 해당 앱에서 안드로이드 인쇄 → 이 프린터 선택 */
     private void showOfficeGuide(List<String> names) {
-        StringBuilder sb = new StringBuilder();
+        final Dialog dlg = new Dialog(this);
+        dlg.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(20), dp(20), dp(20), dp(16));
+        box.setBackground(round(Color.WHITE, dp(24), 0));
+        box.addView(label("HWP · Word · PPT · Excel 인쇄하기", 18, C_TEXT, true));
         if (names != null && !names.isEmpty()) {
-            sb.append("이 앱에서 직접 열 수 없는 형식이에요:\n");
-            for (String n : names) sb.append("• ").append(n).append('\n');
-            sb.append('\n');
+            StringBuilder sb = new StringBuilder("이 앱에서 직접 열 수 없는 형식이에요: ");
+            for (int k = 0; k < names.size(); k++) sb.append(k == 0 ? "" : ", ").append(names.get(k));
+            TextView n = label(sb.toString(), 13, C_WARN, false);
+            n.setPadding(0, dp(6), 0, 0);
+            box.addView(n);
         }
-        sb.append(OFFICE_HOWTO);
-        new AlertDialog.Builder(this)
-                .setTitle("HWP · Word · PPT · Excel 인쇄하기")
-                .setMessage(sb.toString())
-                .setPositiveButton("확인", null)
-                .setNeutralButton("인쇄 서비스 설정", (d, w) -> openPrintSettings())
-                .show();
+        OfficePrintGuideView anim = new OfficePrintGuideView(this);
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(-1, -2);
+        alp.topMargin = dp(12);
+        box.addView(anim, alp);
+        TextView t = label(OFFICE_HOWTO, 13, C_TEXT, false);
+        t.setLineSpacing(0, 1.3f);
+        t.setPadding(0, dp(12), 0, 0);
+        box.addView(t);
+        LinearLayout btns = new LinearLayout(this);
+        btns.setPadding(0, dp(14), 0, 0);
+        Button set = baseButton("인쇄 서비스 설정");
+        set.setTextColor(C_PRIMARY);
+        set.setBackground(round(C_PRIMARY_SOFT, dp(14), 0));
+        set.setOnClickListener(v -> openPrintSettings());
+        Button ok = baseButton("확인");
+        ok.setTextColor(Color.WHITE);
+        ok.setBackground(round(C_PRIMARY, dp(14), 0));
+        ok.setOnClickListener(v -> dlg.dismiss());
+        LinearLayout.LayoutParams b1 = new LinearLayout.LayoutParams(0, dp(48), 1);
+        b1.rightMargin = dp(8);
+        btns.addView(set, b1);
+        btns.addView(ok, new LinearLayout.LayoutParams(0, dp(48), 1));
+        box.addView(btns);
+        ScrollView sv = new ScrollView(this);
+        sv.addView(box);
+        dlg.setContentView(sv);
+        Window w = dlg.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            w.setLayout(Math.min(dp(500), (int) (getResources().getDisplayMetrics().widthPixels * 0.94f)),
+                    ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+        dlg.show();
     }
 
     private static final String OFFICE_HOWTO =
@@ -1138,33 +1173,47 @@ public class MainActivity extends Activity {
 
         String ver = "";
         try { ver = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception ignored) { }
-        col.addView(infoCard("앱 정보", "OTG 인쇄  v" + ver
-                + "\n삼성 ProXpress M4030ND 기종을 안드로이드 기기에 OTG로 직접 연결해 인쇄하는 개인 제작 비공식 앱입니다."));
+        LinearLayout about = infoCard("OTG 인쇄", "버전 " + ver + "\n제작: OnCrush\n"
+                + "안드로이드 기기를 OTG로 프린터에 직접 연결해 인쇄하는 무료 앱입니다. "
+                + "삼성 ProXpress M4030ND를 기본으로 지원하고, 실험실 기능으로 다른 USB 레이저 프린터도 시험해 볼 수 있어요.\n\n"
+                + "개인이 만든 비공식 앱이며 삼성전자·HP 등 프린터 제조사와 관련이 없습니다.");
+        Button gh = filledButton("소스 코드 · 최신 버전 (GitHub)", 0xFF24292F);
+        gh.setOnClickListener(v -> openUrl(REPO_URL));
+        about.addView(gh);
+        col.addView(about);
         col.addView(infoCard("최근 업데이트", NOTES));
-        col.addView(infoCard("사용 방법", "1. 프린터 케이블 끝에 OTG 젠더를 끼우고 휴대폰에 꽂습니다.\n"
-                + "2. 상단의 연결 상태를 눌러 USB 권한을 허용합니다.\n"
-                + "3. PDF를 열고 오른쪽 아래 [인쇄]를 누릅니다.\n"
-                + "4. 미리보기를 보면서 옵션을 고르고 [인쇄]를 누릅니다."));
-        LinearLayout lc = infoCard("🧪 실험실 (베타)", "M4030ND 외의 USB 프린터로 인쇄를 시험해 볼 수 있어요. "
-                + "프린터가 알려주는 지원 언어를 보고 PCL 또는 PostScript로 보냅니다.");
+        col.addView(foldCard("주요 기능", FEATURES, false));
+        col.addView(foldCard("사용 방법", HOWTO, true));
+
+        LinearLayout other = infoCard("다른 앱에서 인쇄하기 (HWP · Word · PPT · Excel)", "");
+        OfficePrintGuideView og = new OfficePrintGuideView(this);
+        LinearLayout.LayoutParams oglp = new LinearLayout.LayoutParams(-1, -2);
+        oglp.topMargin = dp(4);
+        other.addView(og, oglp);
+        TextView ot = label(OFFICE_HOWTO, 14, C_TEXT, false);
+        ot.setLineSpacing(0, 1.35f);
+        ot.setPadding(0, dp(10), 0, 0);
+        other.addView(ot);
+        Button ps = filledButton("인쇄 서비스 설정 열기", C_PRIMARY);
+        ps.setOnClickListener(v -> openPrintSettings());
+        other.addView(ps);
+        col.addView(other);
+
+        col.addView(foldCard("인쇄 옵션 설명", OPTIONS_HELP, false));
+        LinearLayout lc = infoCard("🧪 다른 프린터 (실험실 · 베타)", "M4030ND가 아닌 USB 프린터를 꽂으면 자동으로 알려 드려요. "
+                + "프린터가 알려 주는 지원 언어를 보고 PCL 또는 PostScript로 보냅니다.\n"
+                + "• 잘 될 가능성이 높음: HP·삼성·교세라·리코·제록스·브라더 등의 사무용 레이저\n"
+                + "• 지원하지 않음: 저가형 GDI 레이저, 대부분의 잉크젯");
         Button lb = filledButton("프린터 선택 열기", 0xFF6A1B9A);
         lb.setOnClickListener(v -> showPrinterPicker());
         lc.addView(lb);
         col.addView(lc);
-        col.addView(infoCard("다른 앱에서 인쇄하기 (HWP · Word · PPT · Excel)", OFFICE_HOWTO));
-        Button ps = filledButton("인쇄 서비스 설정 열기", C_PRIMARY);
-        ps.setOnClickListener(v -> openPrintSettings());
-        col.addView(ps);
-        col.addView(infoCard("지원 환경", "• 기기: 안드로이드 7.0 이상, OTG 지원 휴대폰·태블릿 (아이폰·아이패드 미지원)\n"
-                + "• 프린터: 삼성 ProXpress M4030ND\n• 파일: PDF\n• 용지: A4 · B5 · A5 · Letter · Legal, 흑백 300dpi"));
-        col.addView(infoCard("문제 해결",
-                "Q. 같은 장이 계속 나오거나 인쇄가 이상해요\n→ 상단의 [■ 정지]를 누르세요. 계속되면 프린터의 취소(X) 버튼을 길게 누르세요.\n\n"
-                + "Q. 프린터가 인식되지 않아요\n→ 케이블·젠더가 끝까지 꽂혔는지, 전원이 켜졌는지 확인하세요. 일부 기기는 설정에서 OTG를 켜야 해요.\n\n"
-                + "Q. 사진이 검게 나와요\n→ 인쇄 화면 [더 보기]의 밝기를 오른쪽으로 옮기거나 [사진 모드]를 켜세요.\n\n"
-                + "Q. 글씨가 흐려요\n→ [더 보기]에서 [글자 진하게]를 켜세요.\n\n"
-                + "Q. 양면 인쇄가 안 돼요\n→ 단면으로 두고 [인쇄할 면]에서 홀수 면 → 종이 뒤집기 → 짝수 면 순서로 인쇄하세요."));
-        col.addView(infoCard("이용 약관", TERMS));
-        col.addView(infoCard("주의사항", CAUTIONS));
+        col.addView(foldCard("지원 환경", ENVIRONMENT, false));
+        col.addView(foldCard("문제 해결", TROUBLE, false));
+        col.addView(foldCard("주의사항", CAUTIONS, false));
+        col.addView(foldCard("이용 약관", TERMS, false));
+        col.addView(foldCard("개인정보 처리방침", PRIVACY, false));
+        col.addView(foldCard("상표 · 라이선스", LEGAL_NOTICE, false));
 
         LinearLayout logCard = card();
         logCard.addView(label("진단 기록", 16, C_TEXT, true));
@@ -1186,9 +1235,37 @@ public class MainActivity extends Activity {
         dlg.show();
     }
 
+    /** 제목을 누르면 펼쳐지는 정보 카드 */
+    private LinearLayout foldCard(String title, String body, boolean open) {
+        LinearLayout c = card();
+        final TextView head = label("", 16, C_TEXT, true);
+        head.setMinHeight(dp(32));
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        final TextView t = label(body, 14, C_TEXT, false);
+        t.setLineSpacing(0, 1.35f);
+        t.setPadding(0, dp(6), 0, 0);
+        t.setTextIsSelectable(true);
+        final boolean[] shown = {open};
+        Runnable apply = () -> {
+            t.setVisibility(shown[0] ? View.VISIBLE : View.GONE);
+            head.setText(title + (shown[0] ? "   ▲" : "   ▼"));
+        };
+        head.setOnClickListener(v -> { shown[0] = !shown[0]; apply.run(); });
+        apply.run();
+        c.addView(head);
+        c.addView(t);
+        return c;
+    }
+
+    private void openUrl(String url) {
+        try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); }
+        catch (Exception e) { say("브라우저를 열 수 없어요: " + url, C_WARN); }
+    }
+
     private LinearLayout infoCard(String title, String body) {
         LinearLayout c = card();
         c.addView(label(title, 16, C_TEXT, true));
+        if (body.isEmpty()) return c;
         TextView t = label(body, 14, C_TEXT, false);
         t.setLineSpacing(0, 1.35f);
         t.setPadding(0, dp(6), 0, 0);
@@ -1196,35 +1273,113 @@ public class MainActivity extends Activity {
         return c;
     }
 
+    private static final String REPO_URL = "https://github.com/OnCrush/m4030-otg-print";
+
+    private static final String FEATURES =
+            "• PDF·사진 문서 보기 (스크롤, 두 손가락 확대)\n"
+            + "• 실제 출력과 같은 흑백 미리보기 (좌우로 넘기기, 옵션 바꾸면 바로 반영)\n"
+            + "• 부수, 페이지 범위, 양면(긴 쪽/짧은 쪽), 용지 5종, 모아찍기(2·4쪽)\n"
+            + "• 방향, 실제 크기, 홀수/짝수 면, 역순, 한 부씩, 토너 절약, 사진 모드, 글자 진하게, 밝기\n"
+            + "• 인쇄 진행 창과 [긴급 정지] (같은 장 반복 출력 방지·초기화)\n"
+            + "• 안드로이드 기본 인쇄 서비스: 한컴오피스·Office 등 다른 앱에서 바로 인쇄\n"
+            + "• 실험실: 다른 USB 레이저 프린터 자동 감지(PCL/PostScript)와 시험 인쇄\n"
+            + "• 인터넷을 쓰지 않음: 문서가 기기 밖으로 나가지 않아요";
+
+    private static final String HOWTO =
+            "1. 프린터 케이블 끝(네모난 USB 단자)에 OTG 젠더를 끼웁니다.\n"
+            + "2. 젠더를 휴대폰·태블릿 충전 단자에 꽂습니다. (도구 모음의 [🔌 연결 방법]에 애니메이션이 있어요)\n"
+            + "3. 'USB 사용 허용' 창에서 [확인]을 누릅니다. '항상 이 앱으로 열기'를 고르면 다음부터 생략돼요.\n"
+            + "4. [📂 열기]로 PDF를 엽니다. 다른 앱의 [공유]에서 이 앱을 골라도 돼요.\n"
+            + "5. [⚙ 옵션]에서 미리보기를 보며 설정을 고르고 [인쇄]를 누릅니다.\n"
+            + "6. 진행 창에서 상황을 확인하세요. 이상하면 [■ 긴급 정지]를 누르세요.";
+
+    private static final String OPTIONS_HELP =
+            "• 부수: 같은 문서를 몇 부 뽑을지. 양면이면 부마다 새 종이에서 시작해요.\n"
+            + "• 페이지 범위: 예) 1-3, 5, 8-  (비우면 전체)\n"
+            + "• 양면: 긴 쪽 넘김 = 책처럼, 짧은 쪽 넘김 = 달력처럼\n"
+            + "• 용지: 프린터에 넣은 종이와 같게 고르세요. 기본 A4\n"
+            + "• 모아찍기: 한 면에 2쪽 또는 4쪽을 줄여서 인쇄\n"
+            + "• 방향: 자동은 가로로 긴 페이지를 알아서 돌려요\n"
+            + "• 크기: 실제 크기는 PDF 원래 크기 그대로 (모아찍기 1쪽일 때)\n"
+            + "• 인쇄할 면: 양면 기능이 없을 때 홀수 면 → 종이 뒤집기 → 짝수 면\n"
+            + "• 역순: 마지막 면부터. 한 부씩: 끄면 1,1,2,2 순서\n"
+            + "• 토너 절약: 검은 부분을 반만 찍어요 (조금 옅어짐)\n"
+            + "• 사진 모드: 스캔본·사진 위주 문서용. 글자 진하게: 흐린 글씨용\n"
+            + "• 밝기: 사진이 검게 뭉치면 오른쪽(밝게)으로";
+
+    private static final String ENVIRONMENT =
+            "• 기기: 안드로이드 7.0 이상, USB OTG를 지원하는 휴대폰·태블릿 (아이폰·아이패드 미지원)\n"
+            + "• 준비물: OTG 젠더 (USB-C 또는 마이크로 5핀 → USB-A)\n"
+            + "• 기본 프린터: 삼성 ProXpress M4030ND (USB 연결)\n"
+            + "• 실험실: PCL5 또는 PostScript를 지원하는 USB 레이저 프린터\n"
+            + "• 파일: PDF, 사진(JPG·PNG). HWP·Office 문서는 해당 앱에서 [인쇄]\n"
+            + "• 용지: A4 · B5 · A5 · Letter · Legal, 흑백 300dpi";
+
+    private static final String TROUBLE =
+            "Q. 같은 장이 계속 나오거나 엉뚱한 출력이 나와요\n→ 도구 모음의 [■ 정지]를 누르세요. 계속되면 프린터의 취소(X) 버튼을 길게 누르세요.\n\n"
+            + "Q. 프린터가 인식되지 않아요 (미연결)\n→ 케이블·젠더가 끝까지 꽂혔는지, 프린터 전원이 켜졌는지 확인하세요. 일부 기기는 설정에서 'OTG 연결'을 켜야 해요. 다른 젠더로도 시험해 보세요.\n\n"
+            + "Q. '권한 필요'에서 넘어가지 않아요\n→ [● 권한 필요]를 눌러 USB 사용을 허용하세요. 거부했다면 케이블을 뺐다가 다시 꽂으세요.\n\n"
+            + "Q. 사진이 검게 나와요 / 글씨가 흐려요\n→ [옵션 → 더 보기]의 밝기를 오른쪽으로, 또는 [글자 진하게]를 켜세요.\n\n"
+            + "Q. 다른 앱의 인쇄 목록에 프린터가 없어요\n→ ⓘ의 [인쇄 서비스 설정 열기]에서 'OTG 인쇄 (M4030ND)'를 켜고, 프린터를 연결한 뒤 몇 초 기다리세요.\n\n"
+            + "Q. 양면 인쇄가 안 돼요\n→ 단면으로 두고 [인쇄할 면]에서 홀수 면 → 종이 뒤집기 → 짝수 면 순서로 인쇄하세요.\n\n"
+            + "Q. 업데이트가 설치되지 않아요\n→ v1.8 이전 버전은 서명 키가 달라요. 한 번만 삭제 후 다시 설치하세요.";
+
     private static final String TERMS =
-            "제1조 (목적)\n본 약관은 개인이 제작·배포하는 비공식 앱 \"OTG 인쇄\"(이하 \"앱\")의 이용 조건을 정합니다.\n\n"
-            + "제2조 (앱의 성격)\n앱은 무료로 제공되는 비공식 소프트웨어이며, 삼성전자·HP 및 어떠한 기관·단체와도 관련이 없습니다.\n\n"
-            + "제3조 (이용자의 책임)\n① 앱을 어떤 장비와 어떤 환경에서 사용할지는 전적으로 이용자가 판단합니다.\n"
-            + "② 각 장소·기관의 장비 사용 규정 및 보안 규정을 확인하고 지킬 책임은 이용자에게 있습니다.\n"
-            + "③ 본인 소유가 아닌 장비는 관리자의 허가를 받은 경우에만 연결해야 합니다.\n\n"
-            + "제4조 (면책)\n제작자는 앱 사용으로 발생하는 기기 고장, 데이터 손실, 용지·토너 소모, 보안사고, 규정 위반에 따른 불이익 등 "
-            + "모든 직접·간접 손해에 대하여 책임을 지지 않습니다.\n\n"
-            + "제5조 (보증의 부인)\n앱은 \"있는 그대로\" 제공되며, 정상 작동이나 특정 목적에의 적합성을 보증하지 않습니다.\n\n"
-            + "제6조 (개인정보)\n앱은 인터넷 권한이 없으며, 선택한 파일과 기록을 기기 밖으로 전송하지 않습니다.\n\n"
-            + "제7조 (약관의 변경)\n약관은 앱 업데이트를 통해 변경될 수 있으며, 변경 후 앱을 계속 사용하면 변경된 약관에 동의한 것으로 봅니다.";
+            "제1조 (목적)\n이 약관은 OnCrush(이하 \"제작자\")가 무료로 배포하는 앱 \"OTG 인쇄\"(이하 \"앱\")의 이용 조건을 정합니다.\n\n"
+            + "제2조 (앱의 성격)\n① 앱은 개인이 제작한 무료 비공식 소프트웨어입니다.\n"
+            + "② 앱은 삼성전자, HP Inc. 등 프린터 제조사 및 어떠한 기관·단체와도 제휴하거나 후원받지 않았습니다.\n\n"
+            + "제3조 (이용자의 책임)\n① 앱을 어떤 장비와 환경에서 사용할지는 이용자가 판단합니다.\n"
+            + "② 이용자는 각 장소·기관의 장비 사용 규정과 보안 규정을 확인하고 지켜야 합니다.\n"
+            + "③ 본인 소유가 아닌 장비는 관리자의 허가를 받은 경우에만 연결해야 합니다.\n"
+            + "④ 인쇄하는 문서의 저작권 등 권리 문제는 이용자에게 책임이 있습니다.\n\n"
+            + "제4조 (책임의 제한)\n① 앱은 무료로 제공되며, 제작자는 고의 또는 중대한 과실이 없는 한 앱의 사용 또는 사용할 수 없음으로 인해 발생한 "
+            + "기기 고장, 데이터 손실, 용지·토너 소모, 보안사고, 규정 위반에 따른 불이익 등의 손해에 대하여 책임을 지지 않습니다.\n"
+            + "② 이용자가 이 약관이나 관련 규정을 지키지 않아 발생한 손해에 대하여 제작자는 책임을 지지 않습니다.\n\n"
+            + "제5조 (보증의 부인)\n관련 법령이 허용하는 범위에서 앱은 \"있는 그대로\" 제공되며, 모든 기기·프린터에서의 정상 작동이나 특정 목적에의 적합성을 보증하지 않습니다. "
+            + "실험실(베타) 기능은 시험용입니다.\n\n"
+            + "제6조 (개인정보)\n앱은 개인정보를 수집하지 않습니다. 자세한 내용은 개인정보 처리방침을 따릅니다.\n\n"
+            + "제7조 (지식재산권)\n앱의 소스 코드는 MIT 라이선스로 공개됩니다. 다른 회사의 상표는 각 소유자의 것입니다.\n\n"
+            + "제8조 (약관의 변경)\n제작자는 필요한 경우 약관을 변경할 수 있으며, 변경 내용은 앱 업데이트 후 첫 실행 화면에서 알리고 다시 동의를 받습니다.\n\n"
+            + "부칙\n이 약관은 2026년 11월 28일부터 적용합니다.";
+
+    private static final String PRIVACY =
+            "1. 수집하는 개인정보: 없음\n"
+            + "앱은 인터넷 권한이 없으며, 어떤 정보도 제작자나 외부 서버로 보내지 않습니다.\n\n"
+            + "2. 기기 안에서만 처리하는 정보\n"
+            + "• 선택한 문서: 화면 표시와 인쇄를 위해 기기 안에서만 읽습니다. 다른 앱에서 인쇄할 때 만드는 임시 파일은 인쇄가 끝나면 지웁니다.\n"
+            + "• 인쇄 설정: 다음 사용을 위해 기기 안에 저장합니다. 앱을 삭제하면 함께 지워집니다.\n"
+            + "• 진단 기록: 앱이 켜져 있는 동안만 메모리에 있고, 앱을 종료하면 사라집니다.\n\n"
+            + "3. 사용하는 권한\n• USB 장치 접근: 연결한 프린터와 통신할 때만 사용합니다.\n\n"
+            + "4. 문의: " + "github.com/OnCrush/m4030-otg-print";
+
+    private static final String LEGAL_NOTICE =
+            "상표\nSamsung, ProXpress는 삼성전자의 상표입니다. HP, LaserJet, PCL은 HP Inc.의 상표이고, PostScript는 Adobe의 상표입니다. "
+            + "Android는 Google LLC의 상표입니다. 한컴오피스, Microsoft Office, Polaris Office 등은 각 소유자의 상표입니다. "
+            + "이 앱은 호환 기기와 앱을 설명하기 위해서만 이름을 사용하며, 해당 회사와 관련이 없습니다.\n\n"
+            + "라이선스 (MIT)\nCopyright (c) 2026 OnCrush\n"
+            + "이 소프트웨어와 문서의 사본을 얻은 누구나 제한 없이 사용·복사·수정·병합·배포·재허가·판매할 수 있습니다. "
+            + "단, 위 저작권 표시와 이 허가 표시를 모든 사본에 포함해야 합니다. "
+            + "이 소프트웨어는 어떠한 종류의 보증도 없이 \"있는 그대로\" 제공됩니다.\n\n"
+            + "오픈소스\n외부 라이브러리를 쓰지 않으며, 안드로이드 기본 기능만 사용합니다.";
 
     private static final String CAUTIONS =
             "• 인쇄 중에는 케이블이나 젠더를 뽑지 마세요. 프린터에 작업이 남아 엉뚱한 출력이 나올 수 있습니다.\n"
-            + "• 이상 출력이 계속되면 상단의 [■ 정지]를 누르세요.\n"
+            + "• 이상 출력이 계속되면 도구 모음의 [■ 정지]를 누르세요.\n"
+            + "• 공용 장비는 관리자 허가와 보안 규정을 꼭 확인하세요. 군·관공서 등에서는 개인 기기 연결이 금지될 수 있어요.\n"
             + "• 보안이 필요한 문서는 인쇄 후 프린터에 남은 출력물이 없는지 확인하세요.\n"
-            + "• 앱은 공식 배포 링크에서만 받으세요. 출처를 알 수 없는 수정본은 설치하지 마세요.\n"
+            + "• 앱은 공식 배포 링크(GitHub)에서만 받으세요. 출처를 알 수 없는 수정본은 설치하지 마세요.\n"
             + "• 대량 인쇄 전에는 미리보기와 1장 시험 인쇄로 먼저 확인하세요.";
 
     /** 업데이트할 때마다 바꿔 줄 것: 내용이 바뀌면 다음 실행 때 한 번 표시 */
-    private static final String NOTES_ID = "2026-11-28-d";
+    private static final String NOTES_ID = "2026-11-28-e";
     private static final String NOTES_TITLE = "업데이트 내용";
     private static final String NOTES =
-            "• 도구 모음 버튼을 더 작게 줄이고, 옆으로 밀 수 있는 곳에 ‹ › 표시를 넣었어요.\n"
-            + "• 도구 모음을 얇게 바꾸고, 스크롤해도 항상 보이게 했어요.\n"
-            + "• 제목 아래에 현재 프린터와 연결 상태가 표시돼요. 누르면 프린터를 바꿀 수 있어요.\n"
-            + "• [🖨 프린터 변경]: M4030ND(기본)와 다른 USB 프린터(🧪 베타) 중에서 고를 수 있어요.\n"
-            + "• 파일을 열지 않아도 [인쇄 옵션]에 들어갈 수 있어요.\n"
-            + "• 업데이트하면 이렇게 바뀐 내용을 한 번 알려 드려요.";
+            "• 새 앱 아이콘: 프린터 + 종이비행기 🖨✈️\n"
+            + "• 연결 방법 애니메이션을 새로 만들었어요. 꽂히는 부분을 확대해서 보여 주고, 화면 속 상태가 미연결 → 권한 필요 → 연결됨으로 바뀌어요.\n"
+            + "• HWP·Word·PPT·Excel을 다른 앱에서 인쇄하는 방법 애니메이션을 추가했어요. 도구 모음의 [📑 HWP·Office 인쇄]에서 볼 수 있어요.\n"
+            + "• M4030ND가 아닌 프린터를 꽂으면 실험실(베타) 기능으로 안내해 드려요.\n"
+            + "• ⓘ 정보를 자세하게 정리했어요: 주요 기능, 사용 방법, 옵션 설명, 문제 해결, 개인정보 처리방침, 상표·라이선스. (제작: OnCrush)\n"
+            + "• 이용 약관을 다듬었어요. 바뀐 약관에 한 번 더 동의해 주세요.";
 
     private void showUpdateNotes() {
         String ver = "";
@@ -1409,13 +1564,34 @@ public class MainActivity extends Activity {
                 final UsbDevice dev = d;
                 new Thread(() -> {
                     String id = PrintRunner.readDeviceId(usbManager, dev);
-                    runOnUiThread(() -> { deviceId = id; applyPrinterState(); applyLabsInfo(); });
+                    runOnUiThread(() -> {
+                        deviceId = id;
+                        applyPrinterState();
+                        applyLabsInfo();
+                        maybePromptOtherPrinter();
+                    });
                 }).start();
             }
         }
         if (d == null) { deviceId = ""; deviceIdFor = ""; }
         applyPrinterState();
         applyActions();
+    }
+
+    /** M4030ND가 아닌 프린터가 꽂히면 (연결마다 한 번) 실험실로 안내 */
+    private void maybePromptOtherPrinter() {
+        if (!otherPrinterWithoutLabs() || deviceIdFor.equals(promptedFor) || isFinishing()) return;
+        promptedFor = deviceIdFor;
+        PrinterProfile p = PrinterProfile.resolve(prefs(), deviceId);
+        String name = p.displayName().isEmpty() ? "알 수 없는 프린터 " + usbInfo : p.displayName();
+        new AlertDialog.Builder(this)
+                .setTitle("🧪 다른 프린터가 연결됐어요")
+                .setMessage(name + "\n\n이 앱은 기본적으로 삼성 M4030ND에 맞춰져 있어요. "
+                        + "다른 프린터는 '실험실(베타)' 기능으로 시험해 볼 수 있어요.\n\n"
+                        + "지원 언어: " + (p.cmd.isEmpty() ? "(알려주지 않음)" : p.cmd))
+                .setPositiveButton("실험실로 이동", (d, w) -> showPrinterPicker())
+                .setNegativeButton("나중에", null)
+                .show();
     }
 
     private PrinterProfile profile() { return PrinterProfile.resolve(prefs(), deviceId); }

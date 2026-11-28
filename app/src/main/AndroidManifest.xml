@@ -3,7 +3,8 @@
     <uses-feature android:name="android.hardware.usb.host" android:required="true" />
     <application
         android:label="OTG 인쇄"
-        android:icon="@android:drawable/ic_menu_send"
+        android:icon="@drawable/ic_launcher"
+        android:roundIcon="@drawable/ic_launcher"
         android:largeHeap="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity
