@@ -78,6 +78,8 @@ public class MainActivity extends Activity {
     private int printerState = 0;        // 0 없음, 1 권한 필요, 2 준비됨
     private String printerName = "";
     private String deviceId = "", deviceIdFor = "", promptedFor = "";
+    private boolean ippAvail = false;
+    private String ippInfo = "";
     private TextView labsInfo;
     private String msg = "";
     private int msgColor = C_SUB;
@@ -649,6 +651,10 @@ public class MainActivity extends Activity {
         }));
         c.addView(fieldLabel("용지"));
         c.addView(segmented(PrintOptions.PAPER_NAMES, opts.paper, v -> { opts.paper = v; onOptionChanged(); }));
+        if (profile().isIpp()) {
+            c.addView(fieldLabel("색상  🧪"));
+            c.addView(segmented(new String[]{"🎨 컬러", "흑백"}, opts.color ? 0 : 1, v -> { opts.color = v == 0; onOptionChanged(); }));
+        }
         c.addView(fieldLabel("모아찍기 (한 면에 여러 쪽)"));
         c.addView(segmented(new String[]{"1쪽", "2쪽", "4쪽"}, opts.nup == 4 ? 2 : opts.nup - 1, v -> {
             opts.nup = v == 2 ? 4 : v + 1;
@@ -676,11 +682,15 @@ public class MainActivity extends Activity {
         View collateRow = switchRow("한 부씩 인쇄", "", opts.collate, v -> { opts.collate = v; onOptionChanged(); });
         collateSwitch = (Switch) ((LinearLayout) collateRow).getChildAt(1);
         a.addView(collateRow);
+        boolean ipp = profile().isIpp();
+        if (!ipp) {
         a.addView(switchRow("토너 절약", "검은 부분을 옅게 찍어 토너를 아껴요", opts.tonerSave, v -> { opts.tonerSave = v; onOptionChanged(); }));
         a.addView(switchRow("사진 모드", "스캔본·사진 위주 PDF (전체를 망점으로 표현)", opts.photo, v -> { opts.photo = v; onOptionChanged(); }));
         a.addView(switchRow("글자 진하게", "흐린 글씨나 얇은 선이 잘 안 보일 때", opts.dark, v -> { opts.dark = v; onOptionChanged(); }));
         a.addView(divider());
+        }
         brightText = fieldLabel("");
+        if (ipp) brightText.setVisibility(View.GONE);
         a.addView(brightText);
         LinearLayout br = new LinearLayout(this);
         br.setGravity(Gravity.CENTER_VERTICAL);
@@ -696,6 +706,7 @@ public class MainActivity extends Activity {
         });
         br.addView(bar, new LinearLayout.LayoutParams(0, dp(48), 1));
         br.addView(label("밝게", 12, C_SUB, false));
+        if (ipp) br.setVisibility(View.GONE);
         a.addView(br);
         TextView reset = label("고급 옵션 기본값으로 되돌리기", 14, C_PRIMARY, true);
         reset.setMinHeight(dp(48));
@@ -832,6 +843,7 @@ public class MainActivity extends Activity {
     }
 
     private void refreshPreview() {
+        opts.previewMode = profile().isIpp() ? (opts.color ? 2 : 1) : 0;
         try {
             List<Integer> sel = SheetRenderer.parseRange(opts.range, pages.size());
             rangeError = false;
@@ -947,7 +959,7 @@ public class MainActivity extends Activity {
             more.setVisibility(View.GONE);
             applyPrinterState();
         });
-        cards[1] = choiceCard("다른 USB 프린터  🧪 베타", "PCL · PostScript를 지원하는 레이저 프린터", labsOn(), v -> {
+        cards[1] = choiceCard("다른 USB 프린터  🧪 베타", "레이저(PCL·PostScript) · 잉크젯 등 IPP 프린터(컬러)", labsOn(), v -> {
             prefs().edit().putBoolean(PrinterProfile.PREF_LABS, true).apply();
             styleChoice(cards[0], false); styleChoice(cards[1], true);
             more.setVisibility(View.VISIBLE);
@@ -958,7 +970,7 @@ public class MainActivity extends Activity {
         box.addView(cards[1]);
 
         more.addView(fieldLabel("출력 방식"));
-        more.addView(segmented(new String[]{"자동", "PCL", "PostScript"}, prefs().getInt(PrinterProfile.PREF_LANG, 0), v -> {
+        more.addView(segmented(new String[]{"자동", "PCL", "PS", "IPP"}, prefs().getInt(PrinterProfile.PREF_LANG, 0), v -> {
             prefs().edit().putInt(PrinterProfile.PREF_LANG, v).apply();
             applyLabsInfo();
             applyPrinterState();
@@ -973,9 +985,10 @@ public class MainActivity extends Activity {
         Button test = filledButton("🖨  시험 인쇄 (1장)", 0xFF6A1B9A);
         test.setOnClickListener(v -> testPrint());
         more.addView(test);
-        TextView guide = label("• 대부분의 사무용 레이저(HP·삼성·교세라·리코·제록스·브라더 일부)는 PCL이나 PostScript를 지원해요.\n"
-                + "• 저가형 GDI 프린터와 대부분의 잉크젯은 아직 지원하지 않아요.\n"
-                + "• 먼저 [시험 인쇄]로 확인하세요. 이상하면 [■ 정지]를 누르세요.", 12, C_SUB, false);
+        TextView guide = label("• PCL·PostScript: 사무용 레이저 (HP·삼성·교세라·리코·제록스·브라더 등)\n"
+                + "• IPP: 2015년 무렵 이후의 잉크젯·복합기 대부분 (에어프린트·Mopria 지원 기종). 드라이버 없이 컬러 인쇄\n"
+                + "• 저가형 GDI 레이저와 오래된 잉크젯은 지원하지 않아요.\n"
+                + "• 먼저 [시험 인쇄]로 확인하세요.", 12, C_SUB, false);
         guide.setLineSpacing(0, 1.3f);
         guide.setPadding(0, dp(12), 0, 0);
         more.addView(guide);
@@ -1007,7 +1020,14 @@ public class MainActivity extends Activity {
             w.setLayout(Math.min(dp(480), (int) (getResources().getDisplayMetrics().widthPixels * 0.94f)),
                     ViewGroup.LayoutParams.WRAP_CONTENT);
         }
-        dlg.setOnDismissListener(d -> { labsInfo = null; applyPrinterState(); refreshPreview(); });
+        dlg.setOnDismissListener(d -> {
+            labsInfo = null;
+            applyPrinterState();
+            // 출력 방식이 바뀌면 옵션 화면 구성도 바뀌므로 다시 그림
+            if (isWide()) buildMain();
+            else if (printDlg != null && printDlg.isShowing()) { printDlg.dismiss(); showPrintScreen(); }
+            else refreshPreview();
+        });
         dlg.show();
         applyLabsInfo();
         refreshPrinter();
@@ -1050,7 +1070,19 @@ public class MainActivity extends Activity {
         StringBuilder sb = new StringBuilder();
         sb.append("감지된 프린터: ").append(printerDisplayName()).append('\n');
         sb.append("지원 언어: ").append(p.cmd.isEmpty() ? "(알려주지 않음)" : p.cmd).append('\n');
-        sb.append("사용할 방식: ").append(p.langName()).append(p.pjl ? " + PJL" : "");
+        sb.append("IPP-over-USB: ").append(ippAvail ? "지원 ✓ (드라이버 없이·컬러)" : "지원 안 함").append('\n');
+        sb.append("사용할 방식: ").append(p.langName()).append(p.pjl && !p.isIpp() ? " + PJL" : "");
+        if (p.isIpp() && ippAvail) {
+            if (ippInfo.isEmpty()) {
+                ippInfo = "IPP 정보 읽는 중…";
+                final UsbDevice dev = UsbPrinter.findPrinter(usbManager);
+                if (dev != null && !printing) new Thread(() -> {
+                    String inf = PrintRunner.readIppInfo(usbManager, dev);
+                    runOnUiThread(() -> { ippInfo = inf; applyLabsInfo(); });
+                }).start();
+            }
+            sb.append("\n\n[IPP] ").append(ippInfo);
+        }
         if (!p.note.isEmpty()) sb.append("\n\n⚠ ").append(p.note);
         labsInfo.setText(sb.toString());
         labsInfo.setTextColor(p.note.isEmpty() ? C_TEXT : C_WARN);
@@ -1202,8 +1234,8 @@ public class MainActivity extends Activity {
         col.addView(foldCard("인쇄 옵션 설명", OPTIONS_HELP, false));
         LinearLayout lc = infoCard("🧪 다른 프린터 (실험실 · 베타)", "M4030ND가 아닌 USB 프린터를 꽂으면 자동으로 알려 드려요. "
                 + "프린터가 알려 주는 지원 언어를 보고 PCL 또는 PostScript로 보냅니다.\n"
-                + "• 잘 될 가능성이 높음: HP·삼성·교세라·리코·제록스·브라더 등의 사무용 레이저\n"
-                + "• 지원하지 않음: 저가형 GDI 레이저, 대부분의 잉크젯");
+                + "• 잘 될 가능성이 높음: 사무용 레이저(PCL·PostScript), 2015년 무렵 이후 잉크젯·복합기(IPP, 컬러)\n"
+                + "• 지원하지 않음: 저가형 GDI 레이저, 오래된 잉크젯");
         Button lb = filledButton("프린터 선택 열기", 0xFF6A1B9A);
         lb.setOnClickListener(v -> showPrinterPicker());
         lc.addView(lb);
@@ -1282,7 +1314,7 @@ public class MainActivity extends Activity {
             + "• 방향, 실제 크기, 홀수/짝수 면, 역순, 한 부씩, 토너 절약, 사진 모드, 글자 진하게, 밝기\n"
             + "• 인쇄 진행 창과 [긴급 정지] (같은 장 반복 출력 방지·초기화)\n"
             + "• 안드로이드 기본 인쇄 서비스: 한컴오피스·Office 등 다른 앱에서 바로 인쇄\n"
-            + "• 실험실: 다른 USB 레이저 프린터 자동 감지(PCL/PostScript)와 시험 인쇄\n"
+            + "• 실험실: 다른 USB 프린터 자동 감지 — 레이저(PCL/PostScript), 잉크젯 등 IPP 프린터(컬러)\n"
             + "• 인터넷을 쓰지 않음: 문서가 기기 밖으로 나가지 않아요";
 
     private static final String HOWTO =
@@ -1311,7 +1343,7 @@ public class MainActivity extends Activity {
             "• 기기: 안드로이드 7.0 이상, USB OTG를 지원하는 휴대폰·태블릿 (아이폰·아이패드 미지원)\n"
             + "• 준비물: OTG 젠더 (USB-C 또는 마이크로 5핀 → USB-A)\n"
             + "• 기본 프린터: 삼성 ProXpress M4030ND (USB 연결)\n"
-            + "• 실험실: PCL5 또는 PostScript를 지원하는 USB 레이저 프린터\n"
+            + "• 실험실: PCL5·PostScript 레이저, IPP-over-USB 지원 잉크젯·복합기 (에어프린트·Mopria 기종)\n"
             + "• 파일: PDF, 사진(JPG·PNG). HWP·Office 문서는 해당 앱에서 [인쇄]\n"
             + "• 용지: A4 · B5 · A5 · Letter · Legal, 흑백 300dpi";
 
@@ -1371,15 +1403,14 @@ public class MainActivity extends Activity {
             + "• 대량 인쇄 전에는 미리보기와 1장 시험 인쇄로 먼저 확인하세요.";
 
     /** 업데이트할 때마다 바꿔 줄 것: 내용이 바뀌면 다음 실행 때 한 번 표시 */
-    private static final String NOTES_ID = "2026-11-28-e";
+    private static final String NOTES_ID = "2026-11-28-f";
     private static final String NOTES_TITLE = "업데이트 내용";
     private static final String NOTES =
-            "• 새 앱 아이콘: 프린터 + 종이비행기 🖨✈️\n"
-            + "• 연결 방법 애니메이션을 새로 만들었어요. 꽂히는 부분을 확대해서 보여 주고, 화면 속 상태가 미연결 → 권한 필요 → 연결됨으로 바뀌어요.\n"
-            + "• HWP·Word·PPT·Excel을 다른 앱에서 인쇄하는 방법 애니메이션을 추가했어요. 도구 모음의 [📑 HWP·Office 인쇄]에서 볼 수 있어요.\n"
-            + "• M4030ND가 아닌 프린터를 꽂으면 실험실(베타) 기능으로 안내해 드려요.\n"
-            + "• ⓘ 정보를 자세하게 정리했어요: 주요 기능, 사용 방법, 옵션 설명, 문제 해결, 개인정보 처리방침, 상표·라이선스. (제작: OnCrush)\n"
-            + "• 이용 약관을 다듬었어요. 바뀐 약관에 한 번 더 동의해 주세요.";
+            "• 🧪 실험실: 잉크젯 등 '드라이버 없는 인쇄(IPP-over-USB)' 프린터를 지원해요. 2015년 무렵 이후 나온 에어프린트·Mopria 지원 기종 대부분이 해당돼요.\n"
+            + "• IPP 프린터는 🎨 컬러 인쇄가 돼요. 인쇄 옵션의 [색상]에서 컬러/흑백을 고르면 미리보기도 바로 바뀌어요.\n"
+            + "• 프린터 선택 → 다른 USB 프린터 → 출력 방식에 'IPP'가 추가됐어요. [자동]이면 알아서 골라요.\n"
+            + "• 시험 인쇄 페이지에 컬러 막대를 넣었어요.\n"
+            + "• 새 아이콘, 새 연결 애니메이션, 다른 앱 인쇄 애니메이션, 자세한 정보 화면 (지난 업데이트)";
 
     private void showUpdateNotes() {
         String ver = "";
@@ -1554,6 +1585,7 @@ public class MainActivity extends Activity {
     private void refreshPrinter() {
         UsbDevice d = UsbPrinter.findPrinter(usbManager);
         usbInfo = d == null ? "" : String.format(Locale.US, "(USB %04X:%04X)", d.getVendorId(), d.getProductId());
+        ippAvail = IppUsb.supported(d);
         if (d == null) printerState = 0;
         else if (!usbManager.hasPermission(d)) printerState = 1;
         else {
@@ -1573,7 +1605,7 @@ public class MainActivity extends Activity {
                 }).start();
             }
         }
-        if (d == null) { deviceId = ""; deviceIdFor = ""; }
+        if (d == null) { deviceId = ""; deviceIdFor = ""; ippInfo = ""; }
         applyPrinterState();
         applyActions();
     }
@@ -1587,14 +1619,15 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this)
                 .setTitle("🧪 다른 프린터가 연결됐어요")
                 .setMessage(name + "\n\n이 앱은 기본적으로 삼성 M4030ND에 맞춰져 있어요. "
-                        + "다른 프린터는 '실험실(베타)' 기능으로 시험해 볼 수 있어요.\n\n"
+                        + "다른 프린터는 '실험실(베타)' 기능으로 시험해 볼 수 있어요. "
+                        + (ippAvail ? "이 프린터는 드라이버 없는 인쇄(IPP)를 지원해서 컬러로도 인쇄할 수 있을 것 같아요.\n\n" : "\n\n")
                         + "지원 언어: " + (p.cmd.isEmpty() ? "(알려주지 않음)" : p.cmd))
                 .setPositiveButton("실험실로 이동", (d, w) -> showPrinterPicker())
                 .setNegativeButton("나중에", null)
                 .show();
     }
 
-    private PrinterProfile profile() { return PrinterProfile.resolve(prefs(), deviceId); }
+    private PrinterProfile profile() { return PrinterProfile.resolve(prefs(), deviceId, ippAvail); }
     private boolean labsOn() { return prefs().getBoolean(PrinterProfile.PREF_LABS, false); }
 
     /** 연결된 프린터 이름 (Device ID 우선) */

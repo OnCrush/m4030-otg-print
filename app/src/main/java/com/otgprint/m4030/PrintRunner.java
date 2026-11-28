@@ -30,10 +30,11 @@ public final class PrintRunner {
     public static Result run(ContentResolver cr, SharedPreferences prefs, UsbManager um, UsbDevice dev,
                              List<SheetRenderer.PageRef> pages, List<int[]> faces, PrintOptions o, Callback cb) throws Exception {
         synchronized (LOCK) {
+            PrinterProfile profile = PrinterProfile.resolve(prefs, deviceId(um, dev), IppUsb.supported(dev));
+            if (profile.isIpp()) return runIpp(cr, um, dev, pages, faces, o, cb);
             Bitmap bmp = null;
             try (UsbPrinter usb = UsbPrinter.open(um, dev);
                  SheetRenderer sr = new SheetRenderer(cr)) {
-                PrinterProfile profile = PrinterProfile.resolve(prefs, usb.readDeviceId());
                 PrinterWriter pcl = PrinterWriter.create(profile, usb);
                 bmp = Bitmap.createBitmap(o.printW(), o.printH(), Bitmap.Config.ARGB_8888);
                 final int total = faces.size() * o.copies;
@@ -76,10 +77,51 @@ public final class PrintRunner {
         }
     }
 
+    /** Device ID 읽기 (실패하면 빈 문자열) */
+    private static String deviceId(UsbManager um, UsbDevice dev) {
+        try (UsbPrinter usb = UsbPrinter.open(um, dev)) {
+            return usb.readDeviceId();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /** IPP-over-USB 로 인쇄 (잉크젯 등) */
+    private static Result runIpp(ContentResolver cr, UsbManager um, UsbDevice dev, List<SheetRenderer.PageRef> pages,
+                                 List<int[]> faces, PrintOptions o, Callback cb) throws Exception {
+        try (IppUsb t = IppUsb.open(um, dev); SheetRenderer sr = new SheetRenderer(cr)) {
+            IppClient ipp = new IppClient(t, "localhost", "/ipp/print");
+            return IppPrint.run(ipp, o, new IppPrint.Source() {
+                @Override public int faces() { return faces.size(); }
+                @Override public void render(int face, Bitmap bmp) throws Exception { sr.renderSheet(pages, faces.get(face), o, bmp); }
+                @Override public java.io.InputStream originalPdf() throws Exception {
+                    return IppPrint.canSendOriginal(pages, o) ? cr.openInputStream(pages.get(0).uri) : null;
+                }
+            }, cb);
+        }
+    }
+
+    /** IPP 프린터 정보 (화면 표시용). 실패하면 이유 */
+    public static String readIppInfo(UsbManager um, UsbDevice dev) {
+        synchronized (LOCK) {
+            try (IppUsb t = IppUsb.open(um, dev)) {
+                IppClient.Response a = new IppClient(t, "localhost", "/ipp/print").getPrinterAttributes();
+                if (!a.ok()) return "IPP 응답 오류 (HTTP " + a.httpStatus + ")";
+                return IppPrint.describe(a);
+            } catch (Exception e) {
+                return "IPP 연결 실패: " + e.getMessage();
+            }
+        }
+    }
+
     /** 초기화(긴급 정지) 명령만 보냄 */
     public static void reset(SharedPreferences prefs, UsbManager um, UsbDevice dev) throws Exception {
-        try (UsbPrinter usb = UsbPrinter.open(um, dev)) {
-            PrinterWriter.create(PrinterProfile.resolve(prefs, usb.readDeviceId()), usb).sendReset();
+        synchronized (LOCK) {
+            PrinterProfile p = PrinterProfile.resolve(prefs, deviceId(um, dev), IppUsb.supported(dev));
+            if (p.isIpp()) throw new java.io.IOException("IPP(잉크젯) 프린터는 이미 받은 작업을 앱에서 지울 수 없어요. 프린터의 취소 버튼을 눌러 주세요.");
+            try (UsbPrinter usb = UsbPrinter.open(um, dev)) {
+                PrinterWriter.create(p, usb).sendReset();
+            }
         }
     }
 
@@ -98,12 +140,26 @@ public final class PrintRunner {
     public static PrinterProfile testPage(SharedPreferences prefs, UsbManager um, UsbDevice dev) throws Exception {
         synchronized (LOCK) {
             Bitmap bmp = null;
+            String id = deviceId(um, dev);
+            final PrinterProfile profile = PrinterProfile.resolve(prefs, id, IppUsb.supported(dev));
+            final PrintOptions o = new PrintOptions();
+            o.load(prefs);
+            o.duplex = 0; o.copies = 1; o.nup = 1;
+            if (profile.isIpp()) {
+                try (IppUsb t = IppUsb.open(um, dev)) {
+                    IppPrint.run(new IppClient(t, "localhost", "/ipp/print"), o, new IppPrint.Source() {
+                        @Override public int faces() { return 1; }
+                        @Override public void render(int face, Bitmap b) { drawTestPage(b, profile, id, o); }
+                        @Override public java.io.InputStream originalPdf() { return null; }
+                    }, new Callback() {
+                        @Override public void progress(int d, int t2) { }
+                        @Override public boolean cancelled() { return false; }
+                        @Override public boolean resetAfter() { return false; }
+                    });
+                }
+                return profile;
+            }
             try (UsbPrinter usb = UsbPrinter.open(um, dev)) {
-                String id = usb.readDeviceId();
-                PrinterProfile profile = PrinterProfile.resolve(prefs, id);
-                PrintOptions o = new PrintOptions();
-                o.load(prefs);
-                o.duplex = 0; o.copies = 1; o.nup = 1;
                 bmp = Bitmap.createBitmap(o.printW(), o.printH(), Bitmap.Config.ARGB_8888);
                 drawTestPage(bmp, profile, id, o);
                 PrinterWriter w = PrinterWriter.create(profile, usb);
@@ -155,8 +211,16 @@ public final class PrintRunner {
             c.drawRect(gx + i * gw, gy, gx + (i + 1) * gw - 8, gy + 220, f);
             c.drawRect(gx + i * gw, gy, gx + (i + 1) * gw - 8, gy + 220, st);
         }
+        // 컬러 막대 (컬러 프린터 확인용)
+        int[] cols = {0xFF00BCD4, 0xFFE91E63, 0xFFFFEB3B, 0xFF000000, 0xFFF44336, 0xFF4CAF50, 0xFF2196F3};
+        float cw = (W - 300) / (float) cols.length;
+        for (int i = 0; i < cols.length; i++) {
+            Paint cp = new Paint();
+            cp.setColor(cols[i]);
+            c.drawRect(150 + i * cw, gy + 250, 150 + (i + 1) * cw - 8, gy + 320, cp);
+        }
         // 선 굵기
-        float ly = gy + 340;
+        float ly = gy + 400;
         for (int i = 1; i <= 6; i++) {
             Paint l = new Paint();
             l.setStrokeWidth(i * 2);

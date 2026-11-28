@@ -94,10 +94,11 @@ public class PreviewEngine {
                         work = Bitmap.createBitmap(o.printW(), o.printH(), Bitmap.Config.ARGB_8888);
                     }
                     session.renderSheet(ps, sheet, o, work);
-                    PclWriter.binarizeInPlace(work, o.photo, o.threshold(), o.gamma(), o.tonerSave);
+                    if (o.previewMode == 0) PclWriter.binarizeInPlace(work, o.photo, o.threshold(), o.gamma(), o.tonerSave);
+                    else if (o.previewMode == 1) toGray(work);
                     int h = Math.round(PREVIEW_W * o.printH() / (float) o.printW());
                     Bitmap small = Bitmap.createScaledBitmap(work, PREVIEW_W, h, true);
-                    result = small.copy(Bitmap.Config.RGB_565, false);
+                    result = o.previewMode == 2 ? small.copy(Bitmap.Config.ARGB_8888, false) : small.copy(Bitmap.Config.RGB_565, false);
                     small.recycle();
                 } catch (Exception | OutOfMemoryError e) {
                     result = null;
@@ -113,6 +114,19 @@ public class PreviewEngine {
                 if ((r != null || fail) && listener != null) listener.onPreviewReady(i);
             });
         });
+    }
+
+    private static void toGray(Bitmap b) {
+        int w = b.getWidth(), h = b.getHeight();
+        int[] px = new int[w];
+        for (int y = 0; y < h; y++) {
+            b.getPixels(px, 0, w, 0, y, w, 1);
+            for (int x = 0; x < w; x++) {
+                int c = px[x], v = (((c >> 16) & 0xFF) * 299 + ((c >> 8) & 0xFF) * 587 + (c & 0xFF) * 114) / 1000;
+                px[x] = 0xFF000000 | (v << 16) | (v << 8) | v;
+            }
+            b.setPixels(px, 0, w, 0, y, w, 1);
+        }
     }
 
     /** 작업용 큰 비트맵을 내려놓음 (인쇄 직전 메모리 확보) */

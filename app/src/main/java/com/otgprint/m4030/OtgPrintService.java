@@ -59,7 +59,7 @@ public class OtgPrintService extends PrintService {
                 if (Build.VERSION.SDK_INT >= 24) {
                     b.setDescription(present ? "USB OTG로 연결됨" : "프린터를 OTG로 연결해 주세요");
                 }
-                if (withCaps) b.setCapabilities(capabilities(id));
+                if (withCaps) b.setCapabilities(capabilities(id, present && colorCapable()));
                 List<PrinterInfo> list = new ArrayList<>();
                 list.add(b.build());
                 addPrinters(list);
@@ -67,7 +67,17 @@ public class OtgPrintService extends PrintService {
         };
     }
 
-    private PrinterCapabilitiesInfo capabilities(PrinterId id) {
+    /** 실험실 + IPP 프린터면 컬러 인쇄 가능 */
+    private boolean colorCapable() {
+        android.content.SharedPreferences p = getSharedPreferences("settings", MODE_PRIVATE);
+        UsbManager um = (UsbManager) getSystemService(USB_SERVICE);
+        UsbDevice d = um == null ? null : UsbPrinter.findPrinter(um);
+        if (!p.getBoolean(PrinterProfile.PREF_LABS, false) || !IppUsb.supported(d)) return false;
+        int choice = p.getInt(PrinterProfile.PREF_LANG, 0);
+        return choice == 3 || choice == 0;
+    }
+
+    private PrinterCapabilitiesInfo capabilities(PrinterId id, boolean color) {
         PrinterCapabilitiesInfo.Builder c = new PrinterCapabilitiesInfo.Builder(id)
                 .addMediaSize(PrintAttributes.MediaSize.ISO_A4, true)
                 .addMediaSize(PrintAttributes.MediaSize.JIS_B5, false)
@@ -75,7 +85,8 @@ public class OtgPrintService extends PrintService {
                 .addMediaSize(PrintAttributes.MediaSize.NA_LETTER, false)
                 .addMediaSize(PrintAttributes.MediaSize.NA_LEGAL, false)
                 .addResolution(new PrintAttributes.Resolution("r300", "300 dpi", 300, 300), true)
-                .setColorModes(PrintAttributes.COLOR_MODE_MONOCHROME, PrintAttributes.COLOR_MODE_MONOCHROME)
+                .setColorModes(color ? PrintAttributes.COLOR_MODE_MONOCHROME | PrintAttributes.COLOR_MODE_COLOR
+                        : PrintAttributes.COLOR_MODE_MONOCHROME, color ? PrintAttributes.COLOR_MODE_COLOR : PrintAttributes.COLOR_MODE_MONOCHROME)
                 .setMinMargins(PrintAttributes.Margins.NO_MARGINS);
         if (Build.VERSION.SDK_INT >= 23) {
             c.setDuplexModes(PrintAttributes.DUPLEX_MODE_NONE | PrintAttributes.DUPLEX_MODE_LONG_EDGE
@@ -174,6 +185,7 @@ public class OtgPrintService extends PrintService {
         o.nup = 1; o.orientation = 0; o.scale = 0; o.parity = 0; o.reverse = false; o.collate = true; o.range = "";
         o.copies = Math.max(1, info.getCopies());
         PrintAttributes a = info.getAttributes();
+        o.color = a.getColorMode() == PrintAttributes.COLOR_MODE_COLOR;
         o.paper = 0;
         if (a.getMediaSize() != null) {
             String id = a.getMediaSize().getId();

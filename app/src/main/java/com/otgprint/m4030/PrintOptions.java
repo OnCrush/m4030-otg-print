@@ -21,6 +21,10 @@ public class PrintOptions {
     public int copies = 1;
     public int bright = PclWriter.DEFAULT_LEVEL;
     public boolean reverse, collate = true, tonerSave, photo, dark;
+    /** 컬러 인쇄 (IPP 잉크젯 등 컬러 프린터에서만) */
+    public boolean color = true;
+    /** 미리보기 방식 (저장 안 함): 0 = 흑백 망점(레이저), 1 = 회색조, 2 = 컬러 */
+    public int previewMode = 0;
     public String range = "";
 
     public int physW() { return PHYS_W[paper]; }
@@ -39,6 +43,7 @@ public class PrintOptions {
         o.paper = paper; o.duplex = duplex; o.nup = nup; o.orientation = orientation; o.scale = scale;
         o.parity = parity; o.copies = copies; o.bright = bright; o.reverse = reverse; o.collate = collate;
         o.tonerSave = tonerSave; o.photo = photo; o.dark = dark; o.range = range;
+        o.color = color; o.previewMode = previewMode;
         return o;
     }
 
@@ -55,6 +60,7 @@ public class PrintOptions {
         tonerSave = p.getBoolean("tonerSave", false);
         photo = p.getBoolean("photo", false);
         dark = p.getBoolean("dark", false);
+        color = p.getBoolean("color", true);
         // 부수·페이지 범위·홀짝은 문서마다 다르므로 저장하지 않음
     }
 
@@ -62,7 +68,7 @@ public class PrintOptions {
         p.edit().putInt("paper", paper).putInt("duplexMode", duplex).putInt("nup", nup)
                 .putInt("orientation", orientation).putInt("scale", scale).putInt("bright", bright)
                 .putBoolean("reverse", reverse).putBoolean("collate", collate).putBoolean("tonerSave", tonerSave)
-                .putBoolean("photo", photo).putBoolean("dark", dark).apply();
+                .putBoolean("photo", photo).putBoolean("dark", dark).putBoolean("color", color).apply();
     }
 
     public void resetAdvanced() {
@@ -73,7 +79,7 @@ public class PrintOptions {
     /** 미리보기 결과에 영향을 주는 값들 */
     public String previewKey() {
         return paper + "|" + nup + "|" + orientation + "|" + scale + "|" + parity + "|" + bright + "|"
-                + reverse + "|" + tonerSave + "|" + photo + "|" + dark + "|" + range;
+                + reverse + "|" + tonerSave + "|" + photo + "|" + dark + "|" + range + "|" + color + "|" + previewMode;
     }
 
     private static int clamp(int v, int lo, int hi) { return Math.max(lo, Math.min(hi, v)); }

@@ -10,8 +10,8 @@ import java.util.Locale;
  * 실험실 켜짐: 프린터의 Device ID 에 적힌 지원 언어(CMD)를 보고 자동 선택하거나 직접 지정.
  */
 public final class PrinterProfile {
-    public static final int LANG_PCL = 0, LANG_PS = 1;
-    public static final String PREF_LABS = "labs_enabled", PREF_LANG = "labs_lang";  // 0 자동, 1 PCL, 2 PS
+    public static final int LANG_PCL = 0, LANG_PS = 1, LANG_IPP = 2;
+    public static final String PREF_LABS = "labs_enabled", PREF_LANG = "labs_lang";  // 0 자동, 1 PCL, 2 PS, 3 IPP
 
     public final int lang;
     public final boolean pjl;
@@ -19,11 +19,16 @@ public final class PrinterProfile {
     /** 사용자에게 보여줄 경고 (없으면 빈 문자열) */
     public final String note;
 
-    private PrinterProfile(int lang, boolean pjl, String maker, String model, String cmd, String note) {
+    private PrinterProfile(int lang, boolean pjl, String maker, String model, String cmd, String note, boolean ipp) {
         this.lang = lang; this.pjl = pjl; this.maker = maker; this.model = model; this.cmd = cmd; this.note = note;
+        this.ippAvailable = ipp;
     }
 
-    public String langName() { return lang == LANG_PS ? "PostScript" : "PCL"; }
+    /** IPP-over-USB(드라이버 없는 인쇄) 를 지원하는 장치인지 */
+    public final boolean ippAvailable;
+
+    public String langName() { return lang == LANG_IPP ? "IPP (드라이버 없음)" : lang == LANG_PS ? "PostScript" : "PCL"; }
+    public boolean isIpp() { return lang == LANG_IPP; }
 
     public String displayName() {
         if (model.isEmpty()) return "";
@@ -48,12 +53,14 @@ public final class PrinterProfile {
         return mdl.contains("M403");
     }
 
-    public static PrinterProfile resolve(SharedPreferences prefs, String deviceId) {
+    public static PrinterProfile resolve(SharedPreferences prefs, String deviceId) { return resolve(prefs, deviceId, false); }
+
+    public static PrinterProfile resolve(SharedPreferences prefs, String deviceId, boolean ipp) {
         String maker = field(deviceId, "MFG", "MANUFACTURER");
         String model = field(deviceId, "MDL", "MODEL");
         String cmd = field(deviceId, "CMD", "COMMAND SET").toUpperCase(Locale.ROOT);
         boolean labs = prefs.getBoolean(PREF_LABS, false);
-        if (!labs) return new PrinterProfile(LANG_PCL, true, maker, model, cmd, "");
+        if (!labs) return new PrinterProfile(LANG_PCL, true, maker, model, cmd, "", ipp);
 
         boolean hasPcl5 = false, hasPclXl = false, hasPs = false;
         for (String t : cmd.split("[,\\s]+")) {
@@ -69,11 +76,15 @@ public final class PrinterProfile {
         String note = "";
         if (choice == 1) lang = LANG_PCL;
         else if (choice == 2) lang = LANG_PS;
+        else if (choice == 3) lang = LANG_IPP;
         else if (hasPcl5) lang = LANG_PCL;
         else if (hasPs) lang = LANG_PS;
+        else if (ipp) lang = LANG_IPP;
         else lang = LANG_PCL;
 
-        if (cmd.isEmpty()) {
+        if (lang == LANG_IPP) {
+            note = ipp ? "" : "이 프린터는 IPP-over-USB를 지원하지 않는 것 같아요. 인쇄되지 않을 수 있어요.";
+        } else if (cmd.isEmpty()) {
             note = "프린터가 지원 언어를 알려주지 않았어요. PCL로 시도합니다.";
         } else if (lang == LANG_PCL && !hasPcl5) {
             note = hasPcl ? "이 프린터는 PCL6(XL)만 지원할 수 있어요. 안 되면 PostScript를 골라 보세요."
@@ -81,8 +92,9 @@ public final class PrinterProfile {
         } else if (lang == LANG_PS && !hasPs) {
             note = "지원 언어 목록(" + cmd + ")에 PostScript가 없어 인쇄되지 않을 수 있어요.";
         }
-        if (!hasPcl5 && !hasPs && !cmd.isEmpty())
-            note = "이 프린터는 전용 언어(GDI 등)만 쓰는 것 같아요. 지원되지 않을 가능성이 높아요. (" + cmd + ")";
-        return new PrinterProfile(lang, hasPjl, maker, model, cmd, note);
+        if (lang != LANG_IPP && !hasPcl5 && !hasPs && !cmd.isEmpty())
+            note = ipp ? "이 프린터는 PCL/PostScript가 없어요. 출력 방식을 'IPP'로 바꾸면 인쇄할 수 있어요."
+                    : "이 프린터는 전용 언어(GDI 등)만 쓰고 IPP-over-USB도 없어 지원되지 않을 가능성이 높아요. (" + cmd + ")";
+        return new PrinterProfile(lang, hasPjl, maker, model, cmd, note, ipp);
     }
 }
