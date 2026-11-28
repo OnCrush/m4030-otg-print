@@ -36,6 +36,12 @@ public class PreviewPager extends View {
     private boolean dark;
     private String emptyTitle = "", emptySub = "";
 
+    // 위아래 스크롤 모드
+    private boolean vertical;
+    private float vScroll = 0;
+    private final android.widget.OverScroller scroller;
+    private final android.view.GestureDetector vGestures;
+
     private final Paint paper = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint shadow = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint bmpPaint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
@@ -58,6 +64,57 @@ public class PreviewPager extends View {
         chevron.setStrokeCap(Paint.Cap.ROUND);
         chevron.setStrokeJoin(Paint.Join.ROUND);
         setContentDescription("인쇄 미리보기. 좌우로 밀어 페이지를 넘깁니다.");
+        scroller = new android.widget.OverScroller(c);
+        vGestures = new android.view.GestureDetector(c, new android.view.GestureDetector.SimpleOnGestureListener() {
+            @Override public boolean onDown(MotionEvent e) { scroller.forceFinished(true); return true; }
+            @Override public boolean onScroll(MotionEvent e1, MotionEvent e2, float dx, float dy) {
+                ViewParent p = getParent();
+                if (p != null) p.requestDisallowInterceptTouchEvent(true);
+                vScroll = clampV(vScroll + dy);
+                invalidate();
+                return true;
+            }
+            @Override public boolean onFling(MotionEvent e1, MotionEvent e2, float vx, float vy) {
+                scroller.fling(0, (int) vScroll, 0, (int) -vy, 0, 0, 0, (int) maxV());
+                postInvalidateOnAnimation();
+                return true;
+            }
+            @Override public boolean onSingleTapUp(MotionEvent e) {
+                if (engine.count() == 0 && listener != null) listener.onEmptyTap();
+                else if (listener != null) listener.onTap(index);
+                return true;
+            }
+        });
+    }
+
+    /** true = 위아래로 이어서 스크롤, false = 한 장씩 좌우로 넘기기 */
+    public void setVertical(boolean v) {
+        if (vertical == v) return;
+        vertical = v;
+        offset = 0;
+        setContentDescription(v ? "인쇄 미리보기. 위아래로 스크롤합니다." : "인쇄 미리보기. 좌우로 밀어 페이지를 넘깁니다.");
+        if (v) post(() -> { vScroll = clampV(index * (vPageH() + vGap())); invalidate(); });
+        invalidate();
+    }
+
+    public boolean isVertical() { return vertical; }
+
+    private float vPad() { return dp(20); }
+    private float vGap() { return dp(16); }
+    private float vPageW() { return Math.min(getWidth() - 2 * vPad(), dp(720)); }
+    private float vPageH() { return vPageW() * engine.aspect(); }
+    private float maxV() {
+        int n = engine.count();
+        return Math.max(0, vGap() + n * (vPageH() + vGap()) + dp(30) - getHeight());
+    }
+    private float clampV(float y) { return Math.max(0, Math.min(maxV(), y)); }
+
+    @Override
+    public void computeScroll() {
+        if (vertical && scroller.computeScrollOffset()) {
+            vScroll = clampV(scroller.getCurrY());
+            postInvalidateOnAnimation();
+        }
     }
 
     public void setListener(Listener l) { listener = l; }
@@ -70,6 +127,7 @@ public class PreviewPager extends View {
         index = n == 0 ? 0 : Math.max(0, Math.min(n - 1, i));
         offset = 0;
         engine.setFocus(index);
+        if (vertical && getWidth() > 0) vScroll = clampV(index * (vPageH() + vGap()));
         invalidate();
     }
 
@@ -84,6 +142,7 @@ public class PreviewPager extends View {
             return;
         }
         if (index >= n) index = n - 1;
+        if (vertical) { drawVertical(c, n, W, H); return; }
         // 현재 면을 먼저 요청해야 먼저 그려짐
         for (int i : new int[]{index, index + 1, index - 1}) {
             if (i < 0 || i >= n) continue;
@@ -114,12 +173,53 @@ public class PreviewPager extends View {
         c.drawPath(p, chevron);
     }
 
+    /** 위아래 스크롤 모드: 면을 세로로 이어서 그림 */
+    private void drawVertical(Canvas c, int n, float W, float H) {
+        float pw = vPageW(), ph = vPageH(), gap = vGap(), left = (W - pw) / 2;
+        int center = 0;
+        // 보이는 면 중 가운데 것부터 요청
+        int first = Math.max(0, (int) ((vScroll - gap) / (ph + gap)));
+        int last = Math.min(n - 1, (int) ((vScroll + H) / (ph + gap)));
+        float mid = vScroll + H / 2;
+        center = Math.max(0, Math.min(n - 1, (int) ((mid - gap) / (ph + gap))));
+        if (center != index) {
+            index = center;
+            engine.setFocus(index);
+            if (listener != null) listener.onPageChanged(index);
+        }
+        drawSheetAt(c, center, left, gap + center * (ph + gap) - vScroll, pw, ph);
+        for (int i = first; i <= last; i++) {
+            if (i == center) continue;
+            drawSheetAt(c, i, left, gap + i * (ph + gap) - vScroll, pw, ph);
+        }
+        String label = (index + 1) + " / " + n;
+        text.setTextSize(dp(13));
+        text.setFakeBoldText(true);
+        float tw = text.measureText(label) + dp(24);
+        rect.set(W - tw - dp(12), dp(10), W - dp(12), dp(34));
+        pill.setColor(dark ? 0x66FFFFFF : 0xCC1C1F24);
+        c.drawRoundRect(rect, dp(12), dp(12), pill);
+        text.setColor(dark ? Color.BLACK : Color.WHITE);
+        c.drawText(label, W - tw / 2 - dp(12), dp(26.5f), text);
+        // 스크롤 위치 막대
+        float total = maxV() + H;
+        if (total > H) {
+            float bh = Math.max(dp(30), H * H / total), by = (H - bh) * (vScroll / Math.max(1, maxV()));
+            pill.setColor(dark ? 0x55FFFFFF : 0x551C1F24);
+            rect.set(W - dp(5), by, W - dp(2), by + bh);
+            c.drawRoundRect(rect, dp(2), dp(2), pill);
+        }
+    }
+
     private void drawSheet(Canvas c, int i, float dx, float W, float H) {
         float pad = dp(36), top = dp(10), bottom = dp(40);
         float aw = W - 2 * pad, ah = H - top - bottom;
         float asp = engine.aspect();
         float pw = Math.min(aw, ah / asp), ph = pw * asp;
-        float left = dx + (W - pw) / 2, t = top + (ah - ph) / 2;
+        drawSheetAt(c, i, dx + (W - pw) / 2, top + (ah - ph) / 2, pw, ph);
+    }
+
+    private void drawSheetAt(Canvas c, int i, float left, float t, float pw, float ph) {
         // 그림자 (여러 겹)
         for (int k = 3; k >= 1; k--) {
             rect.set(left - k * 0.6f * density, t + k * density, left + pw + k * 0.6f * density, t + ph + k * 1.6f * density);
@@ -166,6 +266,7 @@ public class PreviewPager extends View {
 
     @Override
     public boolean onTouchEvent(MotionEvent e) {
+        if (vertical) { vGestures.onTouchEvent(e); return true; }
         int n = engine.count();
         if (vt == null) vt = VelocityTracker.obtain();
         vt.addMovement(e);

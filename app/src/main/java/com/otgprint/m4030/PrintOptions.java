@@ -73,7 +73,7 @@ public class PrintOptions {
 
     public void resetAdvanced() {
         nup = 1; orientation = 0; scale = 0; parity = 0; bright = PclWriter.DEFAULT_LEVEL;
-        reverse = false; collate = true; tonerSave = false; photo = false; dark = false;
+        reverse = false; collate = true; tonerSave = false; photo = false; dark = false; color = true;
     }
 
     /** 미리보기 결과에 영향을 주는 값들 */

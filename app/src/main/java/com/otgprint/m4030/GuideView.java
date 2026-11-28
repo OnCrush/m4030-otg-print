@@ -11,7 +11,10 @@ import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.os.SystemClock;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
+import android.view.ViewParent;
 
 /**
  * 안내 애니메이션 공통 도구.
@@ -23,8 +26,14 @@ public abstract class GuideView extends View {
     protected final Paint tx = new Paint(Paint.ANTI_ALIAS_FLAG);
     protected final Path path = new Path();
     protected final RectF r = new RectF();
-    private final long start = SystemClock.uptimeMillis();
+    /** 재생 기준 시각: 스와이프로 단계를 바꾸면 이 값을 옮겨서 그 단계부터 이어서 재생 */
+    private long base = SystemClock.uptimeMillis();
     protected float u;
+    // 손으로 넘기기
+    private boolean touching, dragging, paused;
+    private long frozenT, pausedT;
+    private float downX, downY, dragDx;
+    private int slop = 16;
 
     protected GuideView(Context c) {
         super(c);
@@ -32,6 +41,80 @@ public abstract class GuideView extends View {
         st.setStrokeCap(Paint.Cap.ROUND);
         st.setStrokeJoin(Paint.Join.ROUND);
         tx.setTextAlign(Paint.Align.CENTER);
+        try { slop = ViewConfiguration.get(c).getScaledTouchSlop(); } catch (Exception ignored) { }
+        setContentDescription("안내 애니메이션. 좌우로 밀거나 양쪽을 눌러 단계를 넘기고, 가운데를 누르면 멈춥니다.");
+    }
+
+    private long cycle() { return stepMs() * steps(); }
+
+    private long currentT(long now) {
+        if (touching) return frozenT;
+        if (paused) return pausedT;
+        return ((now - base) % cycle() + cycle()) % cycle();
+    }
+
+    /** 특정 단계 처음으로 이동 */
+    private void goStep(int step, long now) {
+        int n = steps();
+        step = ((step % n) + n) % n;
+        long t = step * stepMs();
+        base = now - t;
+        if (paused) pausedT = t;
+    }
+
+    @Override
+    public boolean onTouchEvent(MotionEvent e) {
+        long now = SystemClock.uptimeMillis();
+        float W = getWidth();
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                frozenT = currentT(now);
+                touching = true;
+                dragging = false;
+                dragDx = 0;
+                downX = e.getX();
+                downY = e.getY();
+                return true;
+            case MotionEvent.ACTION_MOVE: {
+                float dx = e.getX() - downX, dy = e.getY() - downY;
+                if (!dragging && Math.abs(dx) > slop && Math.abs(dx) > Math.abs(dy)) {
+                    dragging = true;
+                    ViewParent pr = getParent();
+                    if (pr != null) pr.requestDisallowInterceptTouchEvent(true);
+                }
+                if (dragging) { dragDx = dx; invalidate(); }
+                return true;
+            }
+            case MotionEvent.ACTION_UP: {
+                int step = (int) (frozenT / stepMs());
+                touching = false;
+                if (dragging) {
+                    if (dragDx < -W * 0.12f) goStep(step + 1, now);
+                    else if (dragDx > W * 0.12f) goStep(step - 1, now);
+                    else base = now - frozenT;
+                } else {
+                    float x = e.getX();
+                    if (x < W * 0.25f) goStep(step - 1, now);
+                    else if (x > W * 0.75f) goStep(step + 1, now);
+                    else {                       // 가운데 탭: 멈춤 / 다시 재생
+                        if (paused) { paused = false; base = now - pausedT; }
+                        else { paused = true; pausedT = frozenT; base = now - frozenT; }
+                    }
+                }
+                dragging = false;
+                dragDx = 0;
+                invalidate();
+                return true;
+            }
+            case MotionEvent.ACTION_CANCEL:
+                touching = false;
+                dragging = false;
+                dragDx = 0;
+                base = now - frozenT;
+                invalidate();
+                return true;
+        }
+        return super.onTouchEvent(e);
     }
 
     // ---- 하위 클래스가 정함 ----
@@ -53,7 +136,7 @@ public abstract class GuideView extends View {
         u = getWidth() / 100f;
         if (u <= 0) return;
         long now = SystemClock.uptimeMillis();
-        long t = (now - start) % (stepMs() * steps());
+        long t = currentT(now);
         int step = (int) (t / stepMs());
         float prog = (t % stepMs()) / (float) stepMs();
         float H = heightRatio() * 100;
@@ -64,9 +147,40 @@ public abstract class GuideView extends View {
         p.setShader(new RadialGradient(30 * u, 20 * u, 60 * u, 0x66FFFFFF, 0x00FFFFFF, Shader.TileMode.CLAMP));
         rrect(c, 0, 0, 100, H, 4);
 
+        c.save();
+        if (dragDx != 0) c.translate(dragDx * 0.6f, 0);
         drawScene(c, step, prog, now);
+        c.restore();
         drawCaption(c, step, prog, H);
+        drawControls(c, H);
         if (isShown()) postInvalidateOnAnimation();
+    }
+
+    /** 양옆 넘김 표시 + 멈춤 표시 */
+    private void drawControls(Canvas c, float H) {
+        float cy = (H - 16) * 0.45f;
+        for (int k = 0; k < 2; k++) {
+            float x = k == 0 ? 3.2f : 96.8f;
+            solid(0x99FFFFFF);
+            circle(c, x, cy, 2.6f);
+            st.setColor(0x995B6270);
+            st.setStrokeWidth(0.45f * u);
+            path.reset();
+            float d = k == 0 ? -1 : 1;
+            path.moveTo((x - d * 0.6f) * u, (cy - 1.2f) * u);
+            path.lineTo((x + d * 0.6f) * u, cy * u);
+            path.lineTo((x - d * 0.6f) * u, (cy + 1.2f) * u);
+            c.drawPath(path, st);
+        }
+        if (paused) {
+            float w = textW("일시정지 · 누르면 재생", 2.4f, true) + 6;
+            solid(0xCC1C1F24);
+            rrect(c, 50 - w / 2, 2, 50 + w / 2, 6.6f, 2.3f);
+            solid(0xFFFFFFFF);
+            rrect(c, 50 - w / 2 + 2, 3.2f, 50 - w / 2 + 2.6f, 5.4f, 0.2f);
+            rrect(c, 50 - w / 2 + 3.2f, 3.2f, 50 - w / 2 + 3.8f, 5.4f, 0.2f);
+            text(c, "일시정지 · 누르면 재생", 50 + 1.2f, 5.2f, 2.4f, 0xFFFFFFFF, true, Paint.Align.CENTER);
+        }
     }
 
     /** 아래쪽 설명 + 단계 진행 막대 */

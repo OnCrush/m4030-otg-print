@@ -504,8 +504,34 @@ public class MainActivity extends Activity {
         ph.addView(label("미리보기", 14, C_TEXT, true), new LinearLayout.LayoutParams(0, -2, 1));
         previewInfo = label("", 12, C_SUB, false);
         ph.addView(previewInfo);
+        // 보기 방식: 좌우로 넘기기 / 위아래 스크롤
+        final boolean vert = prefs().getBoolean("preview_vertical", isWide());
+        final TextView[] modes = new TextView[2];
+        LinearLayout seg = new LinearLayout(this);
+        seg.setBackground(round(0xFFDDE2E8, dp(14), 0));
+        seg.setPadding(dp(2), dp(2), dp(2), dp(2));
+        String[] ml = {"↔ 넘기기", "↕ 스크롤"};
+        for (int k = 0; k < 2; k++) {
+            final int idx = k;
+            TextView t = label(ml[k], 12, C_SUB, true);
+            t.setGravity(Gravity.CENTER);
+            t.setPadding(dp(10), 0, dp(10), 0);
+            t.setContentDescription(k == 0 ? "미리보기를 좌우로 넘기기" : "미리보기를 위아래로 스크롤");
+            t.setOnClickListener(v -> {
+                prefs().edit().putBoolean("preview_vertical", idx == 1).apply();
+                for (int j = 0; j < 2; j++) segStyle(modes[j], j == idx);
+                if (pager != null) pager.setVertical(idx == 1);
+            });
+            modes[k] = t;
+            seg.addView(t, new LinearLayout.LayoutParams(-2, dp(28)));
+            segStyle(t, (k == 1) == vert);
+        }
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(-2, -2);
+        slp.leftMargin = dp(10);
+        ph.addView(seg, slp);
         left.addView(ph);
         pager = new PreviewPager(this, previewEngine, false);
+        pager.setVertical(vert);
         pager.setIndex(previewIndex);
         pager.setListener(new PreviewPager.Listener() {
             @Override public void onPageChanged(int i) { previewIndex = i; }
@@ -716,7 +742,12 @@ public class MainActivity extends Activity {
             if (printing) return;
             opts.resetAdvanced();
             opts.save(prefs());
-            if (printDlg != null) { printDlg.dismiss(); showPrintScreen(); }
+            advancedShown = true;
+            // 화면에 남아 있는 스위치·버튼도 새 값으로 다시 그림 (태블릿 한 화면 / 휴대폰 인쇄 화면 모두)
+            if (isWide()) buildMain();
+            else if (printDlg != null && printDlg.isShowing()) { printDlg.dismiss(); showPrintScreen(); }
+            else refreshPreview();
+            say("고급 옵션을 기본값으로 되돌렸어요.", C_OK);
         });
         a.addView(reset);
         c.addView(a);
@@ -1475,13 +1506,13 @@ public class MainActivity extends Activity {
             + "• 대량 인쇄 전에는 미리보기와 1장 시험 인쇄로 먼저 확인하세요.";
 
     /** 업데이트할 때마다 바꿔 줄 것: 내용이 바뀌면 다음 실행 때 한 번 표시 */
-    private static final String NOTES_ID = "2026-11-28-g";
+    private static final String NOTES_ID = "2026-11-28-h";
     private static final String NOTES_TITLE = "업데이트 내용";
     private static final String NOTES =
-            "• 연결한 프린터의 이름을 읽어서 제목 아래에 보여 줘요. (예: HP OfficeJet Pro 9010)\n"
-            + "• 💾 프린터 목록 저장: [🖨 프린터 변경]에서 지금 프린터를 저장하면, 다음에 꽂을 때 그 프린터의 출력 방식이 자동으로 적용돼요.\n"
-            + "• ⓘ → [앱 업데이트]에서 최신 버전을 바로 받을 수 있어요.\n"
-            + "• 🧪 잉크젯 등 IPP 프린터 지원, 🎨 컬러 인쇄 (실험실)";
+            "• 미리보기를 위아래로 이어서 스크롤할 수 있어요. 미리보기 위의 [↔ 넘기기 / ↕ 스크롤]에서 고르면 기억돼요. (태블릿은 기본이 스크롤)\n"
+            + "• 안내 애니메이션을 손으로 넘길 수 있어요: 좌우로 밀거나 양쪽 ‹ ›를 누르면 이전·다음 단계, 가운데를 누르면 일시정지/재생\n"
+            + "• [고급 옵션 기본값으로 되돌리기]가 태블릿 화면 등에서 적용되지 않던 문제를 고쳤어요.\n"
+            + "• 프린터 이름 표시, 💾 프린터 목록 저장, ⓘ 앱 업데이트 버튼 (지난 업데이트)";
 
     private void showUpdateNotes() {
         String ver = "";
