@@ -19,9 +19,31 @@ public final class PrinterProfile {
     /** 사용자에게 보여줄 경고 (없으면 빈 문자열) */
     public final String note;
 
-    private PrinterProfile(int lang, boolean pjl, String maker, String model, String cmd, String note, boolean ipp) {
+    /** 컬러 인쇄 가능 여부 (흑백 전용 프린터면 false → 색상 옵션을 흑백으로 잠금) */
+    public final boolean color;
+    /** 사용자가 '컬러 프린터예요'라고 직접 표시했는지 */
+    public final boolean colorForced;
+
+    private PrinterProfile(int lang, boolean pjl, String maker, String model, String cmd, String note, boolean ipp,
+                           boolean color, boolean colorForced) {
         this.lang = lang; this.pjl = pjl; this.maker = maker; this.model = model; this.cmd = cmd; this.note = note;
-        this.ippAvailable = ipp;
+        this.ippAvailable = ipp; this.color = color; this.colorForced = colorForced;
+    }
+
+    /** 사용자 '컬러 지원' 표시를 저장하는 키 (모델별) */
+    public static String forceColorKey(String deviceId) {
+        return "force_color:" + field(deviceId, "MDL", "MODEL").toUpperCase(Locale.ROOT);
+    }
+
+    /** Device ID 의 모델명·설명·지원 언어로 컬러 프린터인지 추정 */
+    public static boolean looksColor(String deviceId) {
+        String s = (field(deviceId, "MDL", "MODEL") + " " + field(deviceId, "DES", "DESCRIPTION")).toUpperCase(Locale.ROOT);
+        String cmd = field(deviceId, "CMD", "COMMAND SET").toUpperCase(Locale.ROOT);
+        if (s.trim().isEmpty()) return false;
+        if (s.contains("COLOR") || s.contains("COLOUR") || cmd.contains("PCL5C")) return true;
+        return java.util.regex.Pattern.compile(
+                "\\b(CLX|CLP|SL-C|XPRESS C|C[SX]\\d{3})|\\bC\\d{3,4}|-C\\d{3,4}|\\d{3,5}C(I|DN|DW|DWT|DNW|DNT|N|W|DWE|DN?F)?\\b")
+                .matcher(s).find();
     }
 
     /** IPP-over-USB(드라이버 없는 인쇄) 를 지원하는 장치인지 */
@@ -65,7 +87,9 @@ public final class PrinterProfile {
         String model = field(deviceId, "MDL", "MODEL");
         String cmd = field(deviceId, "CMD", "COMMAND SET").toUpperCase(Locale.ROOT);
         boolean labs = prefs.getBoolean(PREF_LABS, false);
-        if (!labs) return new PrinterProfile(LANG_PCL, true, maker, model, cmd, "", ipp);
+        if (!labs) return new PrinterProfile(LANG_PCL, true, maker, model, cmd, "", ipp, false, false);   // M4030ND: 흑백
+        boolean forced = !model.isEmpty() && prefs.getBoolean(forceColorKey(deviceId), false);
+        boolean color = ippColor || forced || looksColor(deviceId);
 
         boolean hasPcl5 = false, hasPclXl = false, hasPs = false;
         for (String t : cmd.split("[,\\s]+")) {
@@ -101,6 +125,6 @@ public final class PrinterProfile {
         if (lang != LANG_IPP && !hasPcl5 && !hasPs && !cmd.isEmpty())
             note = ipp ? "이 프린터는 PCL/PostScript가 없어요. 출력 방식을 'IPP'로 바꾸면 인쇄할 수 있어요."
                     : "이 프린터는 전용 언어(GDI 등)만 쓰고 IPP-over-USB도 없어 지원되지 않을 가능성이 높아요. (" + cmd + ")";
-        return new PrinterProfile(lang, hasPjl, maker, model, cmd, note, ipp);
+        return new PrinterProfile(lang, hasPjl, maker, model, cmd, note, ipp, color, forced);
     }
 }

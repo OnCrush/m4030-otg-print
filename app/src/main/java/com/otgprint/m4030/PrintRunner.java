@@ -31,6 +31,7 @@ public final class PrintRunner {
                              List<SheetRenderer.PageRef> pages, List<int[]> faces, PrintOptions o, Callback cb) throws Exception {
         synchronized (LOCK) {
             PrinterProfile profile = profileFor(prefs, um, dev);
+            if (o.color && !profile.color) { o = o.copy(); o.color = false; }   // 흑백 전용 프린터는 항상 흑백
             if (profile.isIpp()) return runIpp(cr, um, dev, pages, faces, o, cb);
             Bitmap bmp = null;
             try (UsbPrinter usb = UsbPrinter.open(um, dev);
@@ -86,8 +87,8 @@ public final class PrintRunner {
 
     /** 실험실 [자동]일 때만 IPP 로 컬러 지원 여부를 확인 (한 번 확인하면 기억) */
     private static boolean ippColor(SharedPreferences prefs, UsbManager um, UsbDevice dev) {
-        if (!IppUsb.supported(dev) || !prefs.getBoolean(PrinterProfile.PREF_LABS, false)
-                || prefs.getInt(PrinterProfile.PREF_LANG, 0) != 0) return false;
+        // 출력 방식과 관계없이 확인: PCL·PS 로 보낼 때도 컬러 프린터인지 알아야 함
+        if (!IppUsb.supported(dev) || !prefs.getBoolean(PrinterProfile.PREF_LABS, false)) return false;
         Boolean c = cachedIppColor(dev);
         if (c != null) return c;
         readIppInfo(um, dev);
@@ -169,6 +170,7 @@ public final class PrintRunner {
             final PrintOptions o = new PrintOptions();
             o.load(prefs);
             o.duplex = 0; o.copies = 1; o.nup = 1;
+            o.color = profile.color;
             if (profile.isIpp()) {
                 try (IppUsb t = IppUsb.open(um, dev)) {
                     IppPrint.run(new IppClient(t, "localhost", "/ipp/print"), o, new IppPrint.Source() {

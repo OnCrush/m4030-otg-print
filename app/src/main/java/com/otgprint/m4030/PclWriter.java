@@ -5,7 +5,7 @@ import android.graphics.Bitmap;
 import java.io.IOException;
 
 /**
- * 비트맵을 PCL5 흑백 래스터로 변환해 프린터로 보낸다. (M4030ND 기본 방식)
+ * 비트맵을 PCL5 래스터로 변환해 프린터로 보낸다. (M4030ND 기본 방식 = 흑백, 컬러 프린터는 PCL5c 컬러)
  * 작업 시작/끝에 PJL UEL 을 넣어 프린터가 작업 종료를 확실히 인식하게 한다
  * (첫 페이지 무한 반복 인쇄를 막는 핵심).
  */
@@ -32,6 +32,7 @@ public class PclWriter extends PrinterWriter {
             str("@PJL SET RESOLUTION=" + DPI + "\r\n");
             str("@PJL SET DUPLEX=" + (o.duplex != 0 ? "ON" : "OFF") + "\r\n");
             if (o.duplex != 0) str("@PJL SET BINDING=" + (o.duplex == 2 ? "SHORTEDGE" : "LONGEDGE") + "\r\n");
+            if (o.color) str("@PJL SET RENDERMODE=COLOR\r\n");   // 컬러 레이저 (흑백 인쇄 때는 보내지 않음: M4030ND 동작 그대로)
             str("@PJL ENTER LANGUAGE=PCL\r\n");
         }
         esc("E");                          // 리셋
@@ -68,6 +69,7 @@ public class PclWriter extends PrinterWriter {
 
     @Override
     public void page(Bitmap bmp, PrintOptions o, Cancel cancel) throws IOException {
+        if (o.color) { colorPage(bmp, o, cancel); return; }
         int w = bmp.getWidth(), h = bmp.getHeight();
         int rowBytes = (w + 7) / 8;
         byte[] row = new byte[rowBytes];
@@ -87,6 +89,40 @@ public class PclWriter extends PrinterWriter {
             mono.row(px, row);
             int len = rowBytes;
             while (len > 0 && row[len - 1] == 0) len--;   // 오른쪽 흰 부분 생략
+            int n = len == 0 ? 0 : packBits(row, len, packed);
+            esc("*b" + n + "W");
+            if (n > 0) raw(packed, 0, n);
+        }
+        esc("*rB");
+        str("\f");
+        flush();
+    }
+
+    /**
+     * PCL5c 컬러 래스터: CMY 24비트 직접 픽셀 (ESC*v6W).
+     * CMY 는 0 이 흰색이라, 줄 오른쪽 흰 부분을 생략하거나 빈 줄을 보내도 흰색으로 찍힌다.
+     */
+    private void colorPage(Bitmap bmp, PrintOptions o, Cancel cancel) throws IOException {
+        int w = bmp.getWidth(), h = bmp.getHeight();
+        int rowBytes = w * 3;
+        byte[] row = new byte[rowBytes];
+        byte[] packed = new byte[rowBytes + rowBytes / 128 + 4];
+        int[] px = new int[w];
+        Rgb rgb = new Rgb(o);
+
+        esc("*v6W");
+        raw(new byte[]{1, 3, 8, 8, 8, 8}, 0, 6);   // CMY, 픽셀 직접 지정, 8비트 ×3
+        esc("*p0x" + TOP_OFFSET + "Y");
+        esc("*r" + w + "S");
+        esc("*r" + h + "T");
+        esc("*b2M");
+        esc("*r1A");
+        for (int y = 0; y < h; y++) {
+            if ((y & 63) == 0 && cancel != null && cancel.isCancelled()) break;
+            bmp.getPixels(px, 0, w, 0, y, w, 1);
+            rgb.row(px, w, row, true);
+            int len = rowBytes;
+            while (len > 0 && row[len - 1] == 0) len--;
             int n = len == 0 ? 0 : packBits(row, len, packed);
             esc("*b" + n + "W");
             if (n > 0) raw(packed, 0, n);

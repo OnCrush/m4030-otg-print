@@ -683,10 +683,7 @@ public class MainActivity extends Activity {
             c.addView(fieldLabel("출력 방식  🧪   지금: " + profile().langName()));
             c.addView(segmented(new String[]{"자동", "PCL", "PS", "IPP"}, prefs().getInt(PrinterProfile.PREF_LANG, 0), v -> setOutputMethod(v)));
         }
-        if (profile().isIpp()) {
-            c.addView(fieldLabel("색상  🧪"));
-            c.addView(segmented(new String[]{"🎨 컬러", "흑백"}, opts.color ? 0 : 1, v -> { opts.color = v == 0; onOptionChanged(); }));
-        }
+        addColorOption(c);
         c.addView(fieldLabel("모아찍기 (한 면에 여러 쪽)"));
         c.addView(segmented(new String[]{"1쪽", "2쪽", "4쪽"}, opts.nup == 4 ? 2 : opts.nup - 1, v -> {
             opts.nup = v == 2 ? 4 : v + 1;
@@ -789,6 +786,68 @@ public class MainActivity extends Activity {
         return bar;
     }
 
+    /** 색상: 컬러 프린터면 선택, 흑백 전용이면 '흑백'으로 잠긴 채 보여줌 */
+    /** 화면에 그려진 색상 옵션이 컬러 가능 상태였는지 (바뀌면 옵션을 다시 그림) */
+    private Boolean shownColorCap = null;
+
+    private void syncColorOption() {
+        boolean now = profile().color;
+        rememberColorCap();
+        if (shownColorCap != null && shownColorCap != now && !printing) {
+            shownColorCap = now;
+            ui.post(this::rebuildPrintUi);    // 컬러 프린터로 확인되면 잠금을 풀고, 흑백 프린터면 잠금
+        }
+    }
+
+    private void toast(String s) { android.widget.Toast.makeText(this, s, android.widget.Toast.LENGTH_SHORT).show(); }
+
+    private void addColorOption(LinearLayout c) {
+        PrinterProfile p = profile();
+        shownColorCap = p.color;
+        if (p.color) {
+            c.addView(fieldLabel("색상" + (labsOn() ? "  🧪" : "")));
+            c.addView(segmented(new String[]{"🎨 컬러", "흑백"}, opts.color ? 0 : 1, v -> { opts.color = v == 0; onOptionChanged(); }));
+            if (p.colorForced) c.addView(smallLink("직접 '컬러 프린터'로 표시했어요 · 해제", v -> setForceColor(false)));
+            return;
+        }
+        String why = !labsOn() ? "M4030ND는 흑백 프린터예요"
+                : printerState != 2 ? "프린터를 연결하면 컬러 지원 여부를 확인해요" : "이 프린터는 흑백 전용으로 보여요";
+        c.addView(fieldLabel("색상  ·  " + why));
+        View seg = segmented(new String[]{"🔒 컬러", "흑백"}, 1, v -> { });
+        seg.setAlpha(0.5f);
+        // 잠금: 눌러도 바뀌지 않고 이유만 알려줌
+        LinearLayout row = (LinearLayout) seg;
+        for (int i = 0; i < row.getChildCount(); i++)
+            row.getChildAt(i).setOnClickListener(v -> toast("흑백 전용 프린터라 흑백으로만 인쇄돼요"));
+        c.addView(seg);
+        if (labsOn() && printerState == 2 && !deviceId.isEmpty())
+            c.addView(smallLink("컬러 프린터인데 막혀 있나요?  컬러 지원으로 표시 ›", v -> setForceColor(true)));
+    }
+
+    private TextView smallLink(String s, View.OnClickListener l) {
+        TextView t = label(s, 12, C_PRIMARY, false);
+        t.setPadding(dp(2), dp(8), 0, dp(4));
+        t.setMinHeight(dp(36));
+        t.setOnClickListener(l);
+        return t;
+    }
+
+    private void setForceColor(boolean on) {
+        if (printing) return;
+        prefs().edit().putBoolean(PrinterProfile.forceColorKey(deviceId), on).apply();
+        if (on) opts.color = true;
+        rememberColorCap();
+        rebuildPrintUi();
+        toast(on ? "컬러 프린터로 표시했어요. 시험 인쇄로 확인해 보세요." : "자동 감지로 되돌렸어요");
+    }
+
+    /** 안드로이드 인쇄 서비스가 쓸 수 있게 이 프린터의 컬러 지원 여부를 저장 */
+    private void rememberColorCap() {
+        if (usbKey.isEmpty() || printerState != 2 || deviceId.isEmpty()) return;
+        boolean col = profile().color;
+        if (prefs().getBoolean("color_cap:" + usbKey, false) != col) prefs().edit().putBoolean("color_cap:" + usbKey, col).apply();
+    }
+
     /** 출력 방식 변경 (0 자동, 1 PCL, 2 PS, 3 IPP): 저장된 프린터에도 반영하고 옵션 화면을 다시 그림 */
     private void setOutputMethod(int lang) {
         prefs().edit().putBoolean(PrinterProfile.PREF_LABS, true).putInt(PrinterProfile.PREF_LANG, lang).apply();
@@ -809,7 +868,7 @@ public class MainActivity extends Activity {
         if (progDlg != null) progDlg.dismiss();
         new AlertDialog.Builder(this)
                 .setTitle("IPP 인쇄에 실패했어요")
-                .setMessage(error + "\n\n다른 방식으로 다시 인쇄해 볼까요? 레이저 프린터는 PCL, 일부 고급 프린터는 PostScript가 잘 돼요. (흑백)")
+                .setMessage(error + "\n\n다른 방식으로 다시 인쇄해 볼까요? 레이저 프린터는 PCL, 일부 고급 프린터는 PostScript가 잘 돼요. (컬러 프린터면 컬러도 돼요)")
                 .setPositiveButton("PCL로 다시 인쇄", (d, w) -> { setOutputMethod(1); startPrint(); })
                 .setNeutralButton("PostScript로", (d, w) -> { setOutputMethod(2); startPrint(); })
                 .setNegativeButton("닫기", null)
@@ -907,7 +966,9 @@ public class MainActivity extends Activity {
     }
 
     private void refreshPreview() {
-        opts.previewMode = profile().isIpp() ? (opts.color ? 2 : 1) : 0;
+        PrinterProfile pp = profile();
+        // 컬러로 인쇄될 때만 컬러 미리보기, 흑백이면 실제 출력처럼 (IPP 는 회색조, PCL·PS 는 흑백 점)
+        opts.previewMode = opts.color && pp.color ? 2 : pp.isIpp() ? 1 : 0;
         try {
             List<Integer> sel = SheetRenderer.parseRange(opts.range, pages.size());
             rangeError = false;
@@ -1125,7 +1186,7 @@ public class MainActivity extends Activity {
             more.setVisibility(View.GONE);
             applyPrinterState();
         });
-        cards[1] = choiceCard("다른 USB 프린터  🧪 베타", "레이저(PCL·PostScript) · 잉크젯 등 IPP 프린터(컬러)", labsOn(), v -> {
+        cards[1] = choiceCard("다른 USB 프린터  🧪 베타", "레이저(PCL·PostScript, 컬러 포함) · 잉크젯 등 IPP 프린터", labsOn(), v -> {
             prefs().edit().putBoolean(PrinterProfile.PREF_LABS, true).apply();
             styleChoice(cards[0], false); styleChoice(cards[1], true);
             more.setVisibility(View.VISIBLE);
@@ -1239,6 +1300,7 @@ public class MainActivity extends Activity {
         sb.append("지원 언어: ").append(p.cmd.isEmpty() ? "(알려주지 않음)" : p.cmd).append('\n');
         sb.append("IPP-over-USB: ").append(ippAvail ? "지원 ✓ (드라이버 없이·컬러)" : "지원 안 함").append('\n');
         sb.append("사용할 방식: ").append(p.langName()).append(p.pjl && !p.isIpp() ? " + PJL" : "");
+        sb.append("\n컬러: ").append(p.color ? (p.colorForced ? "지원 (직접 표시함)" : "지원 ✓") : "흑백 전용 (색상 옵션 잠금)");
         if (ippAvail) {
             if (ippInfo.isEmpty()) {
                 ippInfo = "IPP 정보 읽는 중…";
@@ -1593,14 +1655,14 @@ public class MainActivity extends Activity {
             + "• 대량 인쇄 전에는 미리보기와 1장 시험 인쇄로 먼저 확인하세요.";
 
     /** 업데이트할 때마다 바꿔 줄 것: 내용이 바뀌면 다음 실행 때 한 번 표시 */
-    private static final String NOTES_ID = "2026-11-28-j";
+    private static final String NOTES_ID = "2026-11-28-k";
     private static final String NOTES_TITLE = "업데이트 내용";
     private static final String NOTES =
-            "• 미리보기 확대: 두 손가락으로 벌리거나 두 번 탭하면 확대돼요. 확대 중에는 끌어서 이동, 다시 두 번 탭하면 원래 크기.\n"
-            + "• 🧪 실험실을 켜면 인쇄 옵션에서 [출력 방식: 자동 / PCL / PS / IPP]를 바로 바꿀 수 있어요.\n"
-            + "• IPP 인쇄가 실패하면 'PCL로 다시 인쇄 / PostScript로' 버튼이 떠요.\n"
-            + "• 안내 창의 버튼이 항상 아래에 보이고, 내용이 더 있으면 '⌄ 아래로 내리면 더 있어요'와 스크롤 막대가 표시돼요.\n"
-            + "• 컬러 프린터는 [자동]이 IPP(컬러)를 골라요 (지난 업데이트)";
+            "• 🧪 컬러 레이저도 컬러로: PCL·PostScript 방식에서도 컬러 프린터면 컬러로 인쇄할 수 있어요.\n"
+            + "• 색상 옵션이 항상 보여요. 흑백 전용 프린터(M4030ND 등)는 '흑백'으로 잠겨 있어요.\n"
+            + "• 컬러 프린터인데 잠겨 있으면, 실험실에서 [컬러 지원으로 표시]를 누르면 풀려요.\n"
+            + "• 미리보기 확대: 두 손가락으로 벌리거나 두 번 탭 (지난 업데이트)\n"
+            + "• 인쇄 옵션에서 출력 방식 전환, IPP 실패 시 PCL/PS 재시도 (지난 업데이트)";
 
     private void showUpdateNotes() {
         String ver = "";
@@ -1952,6 +2014,7 @@ public class MainActivity extends Activity {
             cSub.setText(sub);
             cPerm.setVisibility(printerState == 1 ? View.VISIBLE : View.GONE);
         }
+        syncColorOption();
     }
 
     /** 제목 줄 아래: 현재 프린터 이름(모르면 USB 연결 정보)과 상태 */

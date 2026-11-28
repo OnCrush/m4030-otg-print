@@ -45,6 +45,32 @@ public abstract class PrinterWriter {
         if (bufLen > 0) { usb.write(buf, 0, bufLen); bufLen = 0; }
     }
 
+    /** 컬러 한 줄: 밝기(감마)와 토너 절약을 적용해 RGB 바이트로 (투명 = 흰색) */
+    static final class Rgb {
+        private final int[] lut = new int[256];
+        Rgb(PrintOptions o) {
+            float g = o.gamma();
+            for (int i = 0; i < 256; i++) {
+                int v = Math.round(255f * (float) Math.pow(i / 255f, g));
+                if (o.tonerSave) v = 255 - (255 - v) / 2;      // 토너 절약: 색을 절반 농도로
+                lut[i] = v;
+            }
+        }
+        /** px → out[0..3w) (cmy=true 면 255-값: 0 이 흰색) */
+        void row(int[] px, int w, byte[] out, boolean cmy) {
+            int o = 0;
+            for (int x = 0; x < w; x++) {
+                int c = px[x], a = (c >>> 24) & 0xFF;
+                for (int sh = 16; sh >= 0; sh -= 8) {
+                    int v = (c >> sh) & 0xFF;
+                    v = (v * a + 255 * (255 - a)) / 255;
+                    v = lut[v];
+                    out[o++] = (byte) (cmy ? 255 - v : v);
+                }
+            }
+        }
+    }
+
     public abstract void beginJob(PrintOptions o) throws IOException;
     /** bmp = 인쇄 가능 영역 크기의 흰 배경 비트맵 */
     public abstract void page(Bitmap bmp, PrintOptions o, Cancel cancel) throws IOException;

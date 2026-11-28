@@ -67,14 +67,15 @@ public class OtgPrintService extends PrintService {
         };
     }
 
-    /** 실험실 + IPP 프린터면 컬러 인쇄 가능 */
+    /** 실험실에서 컬러 프린터로 확인된 경우만 컬러 (앱이 프린터를 확인할 때 저장해 둔 값, 흑백 프린터는 흑백으로 잠금) */
     private boolean colorCapable() {
         android.content.SharedPreferences p = getSharedPreferences("settings", MODE_PRIVATE);
         UsbManager um = (UsbManager) getSystemService(USB_SERVICE);
         UsbDevice d = um == null ? null : UsbPrinter.findPrinter(um);
-        if (!p.getBoolean(PrinterProfile.PREF_LABS, false) || !IppUsb.supported(d)) return false;
-        int choice = p.getInt(PrinterProfile.PREF_LANG, 0);
-        return choice == 3 || choice == 0;
+        if (d == null || !p.getBoolean(PrinterProfile.PREF_LABS, false)) return false;
+        Boolean ipp = PrintRunner.cachedIppColor(d);
+        return (ipp != null && ipp)
+                || p.getBoolean(String.format(java.util.Locale.US, "color_cap:%04x:%04x", d.getVendorId(), d.getProductId()), false);
     }
 
     private PrinterCapabilitiesInfo capabilities(PrinterId id, boolean color) {
